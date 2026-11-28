@@ -2667,7 +2667,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
                 f"🏦 {banca} | {ativo}\n"
                 f"⏱ M{timeframe_analise} / Digital M{expiracao}\n"
                 f"💵 Resultado líquido da operação: {getattr(api, 'currency', 'USD')} {liquido:.2f}\n"
-                f"🔢 Gales: win -1, loss +2; reinício a cada 20 operações fechadas (mín. {GALES_MINIMOS}, sem teto fixo)\n"
+                f"🔢 Próximos gales: {estado} | win -1, loss +2; sem reset por contagem\n"
                 f"📊 Total: {stats['wins']} WIN / {stats['losses']} LOSS\n"
                 f"💰 Saldo IQ Option PRACTICE: {texto_saldo()} {getattr(api, 'currency', '')}"
             )

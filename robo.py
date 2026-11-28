@@ -2157,7 +2157,6 @@ def snapshot_gestao_global():
             "recuperacao_pendente_por_banca": prejuizo_por_banca,
             "recuperacoes_em_curso": sorted(recuperacoes_em_curso),
             "entradas_globais_aceitas": entradas_globais_aceitas,
-            "sinais_fechados_desde_reset_gale_global": sinais_fechados_janela_global,
             "limite_reset_gale_por_banca": 20,
             "regra_gales": "começa em 5; win -1; loss +2; mínimo 0; multiplicador x2; reinício individual após 20 operações fechadas.",
             "recuperacao_percentual": RECUPERACAO_PERCENTUAL,

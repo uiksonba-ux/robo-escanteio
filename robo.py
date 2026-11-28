@@ -620,7 +620,7 @@ def conectar():
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
             f"🛡 Pré-stop loss: R$ {PRE_STOP_LOSS_BRL:.2f}\n"
             f"📈 Gales: começa em {GALES_INICIAIS}, win -1, loss +2; multiplicador X{MULTIPLICADOR_GALE:g}\n"
-            "♻️ Recuperação de 100% após loss líquido\n"
+            "♻️ Recuperação: entrada-base + perda pendente após qualquer loss líquido\n"
             "🔄 Gales sem reinício automático por contagem de operações\n"
             f"🏁 Stop-win: R$ {STOP_WIN_BRL:.2f} por ciclo\n"
             "⏳ Aguardar o vencimento do contrato para liquidar"
@@ -2188,8 +2188,8 @@ def snapshot_gestao_global():
             "envios_indeterminados_count": len(envios_indeterminados),
             "ordens_pendentes": len(ordens_pendentes),
             "ciclos": "ilimitados",
-            "regra_gales": f"Começa com 5; win reduz 1 gale; loss adiciona 2; reinicia a cada 20 operações fechadas.",
-            "regra_recuperacao": "Recupera 100% do saldo líquido negativo da própria banca.",
+            "regra_gales": f"Começa com 0; win reduz 1 gale (mínimo 0); loss adiciona 2; sem reinício por contagem de operações.",
+            "regra_recuperacao": "Após qualquer operação com perda líquida, recuperação individual pendente; próxima entrada = entrada-base + perda pendente, independentemente do resultado acumulado da banca.",
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
         }
@@ -2238,7 +2238,6 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
             return False, "saldo_indisponivel", contexto
 
         prejuizo_aplicado = 0.0
-        recuperacao_diferida = False
         try:
             if nivel == 0:
                 entrada_brl = ENTRADA_BASE_BRL
@@ -2282,7 +2281,6 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
                     "prejuizo_alocado": prejuizo_aplicado,
                     "meta_lucro_contrato": 0.0,
                     "payout_recuperacao": None,
-                    "recuperacao_diferida": recuperacao_diferida,
                     "resultado_centavos": 0,
                     "primeira_ordem": None,
                     "ultimo_nivel": -1,
@@ -2594,8 +2592,8 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
         gales = int(contexto["gales"])
         log.info(
             "GESTAO | banca=%s | operação=%s | entrada_base=%s %.2f | gales_disponiveis=%s | "
-            "regra=win_menos1_loss_mais1_min2_max5 | multiplicador=x%.1f | recuperação=100%%_se_negativa | "
-            "pre_stop_brl=%.2f | reset_gales=20_operacoes | conta=PRACTICE",
+            "regra=win_menos1_loss_mais2_min0_sem_teto | multiplicador=x%.1f | recuperação=base_mais_perda_pendente | "
+            "pre_stop_brl=%.2f | reset_gales=desativado_por_contagem | conta=PRACTICE",
             banca, contexto["numero"], getattr(api, "currency", "USD"),
             contexto["entrada"], gales, MULTIPLICADOR_GALE, PRE_STOP_LOSS_BRL,
         )
@@ -3438,7 +3436,7 @@ log.info(
 log.info("ENTRADA BASE = R$ %.2f | mínimo de entrada IQ Option BRL %.2f", ENTRADA_BASE_BRL, ENTRADA_MINIMA)
 
 log.info(
-    "GERENCIAMENTO | %s bancas independentes | entrada fixa R$ %.2f | recuperação 100%% após loss líquido | "
+    "GERENCIAMENTO | %s bancas independentes | entrada fixa R$ %.2f | recuperação soma perda à entrada-base | "
     "gales iniciais=%s, mínimo=%s, loss +2, win -1, sem teto fixo, multiplicador=x%.1f | "
     "sem reset dos gales por contagem | pré-stop BRL %.2f | stop-win BRL %.2f | TIMEFRAMES: %s",
     QTD_BANCAS, ENTRADA_BASE_BRL, GALES_INICIAIS, GALES_MINIMOS, MULTIPLICADOR_GALE, PRE_STOP_LOSS_BRL, STOP_WIN_BRL,

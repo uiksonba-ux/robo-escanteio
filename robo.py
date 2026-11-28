@@ -18,7 +18,7 @@ from iq_option_client import IQOptionClient
 # VERSÃO
 # ============================================================
 
-VERSAO = "BASKARAIDO-IQ-PRACTICE-3BANCAS-DISTINTAS-BRL2-GALES5-WIN1-LOSS2-RESET20-PRESTOP500-REC100LOSS-X2-M1"
+VERSAO = "BASKARAIDO-IQ-PRACTICE-3BANCAS-START0-RECOVERY-LOSS-ADD-RESET20OFF-BRL2-X2-M1"
 
 app = Flask(__name__)
 
@@ -179,8 +179,8 @@ ENTRADA_MINIMA = 2.00
 MULTIPLICADOR_GALE = 2.0
 MULTIPLICADORES_POR_GALES = {nivel: 2.0 for nivel in range(6)}
 
-# Progressão: começa em 5; win -1, loss +2, sem teto fixo; pré-stop limita a exposição.
-GALES_INICIAIS = 5
+# Progressão: começa em 0; win -1 (mínimo 0), loss +2, sem teto fixo; sem reset por contagem.
+GALES_INICIAIS = 0
 GALES_MINIMOS = 0
 GALES_POR_CICLO = GALES_INICIAIS
 MAX_GALES = None
@@ -193,7 +193,7 @@ PORTFOLIO_EXPIRY_GRACE_SECONDS = 300
 
 QTD_BANCAS = 3
 
-# Estatística por banca em janelas de 100 operações; gales reiniciam a cada 20 operações fechadas.
+# Estatística por banca em janelas de 100 operações; os gales não reiniciam por contagem de operações.
 
 # Entrada fixa de R$ 2,00, convertida apenas se a moeda da conta for diferente de BRL.
 ENTRADA_BASE_BRL = 2.00
@@ -387,7 +387,6 @@ estado_frentes = {
         "wins_base_janela": 0,
         "losses_base_janela": 0,
         "sinais_fechados_janela": 0,
-        "sinais_desde_reset_gale": 0,
 
         "win_direto": 0,
         "win_g1": 0,
@@ -621,8 +620,8 @@ def conectar():
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
             f"🛡 Pré-stop loss: R$ {PRE_STOP_LOSS_BRL:.2f}\n"
             f"📈 Gales: começa em {GALES_INICIAIS}, win -1, loss +2; multiplicador X{MULTIPLICADOR_GALE:g}\n"
-            "♻️ Recuperação de 100% após loss líquido\n"
-            "🔄 Gales reiniciam a cada 20 operações fechadas\n"
+            "♻️ Recuperação: entrada-base + perda pendente após qualquer loss líquido\n"
+            "🔄 Gales sem reinício automático por contagem de operações\n"
             f"🏁 Stop-win: R$ {STOP_WIN_BRL:.2f} por ciclo\n"
             "⏳ Aguardar o vencimento do contrato para liquidar"
         )
@@ -1835,22 +1834,13 @@ def taxa_banca_real(banca):
 
 
 def registrar_operacao_fechada_assertividade(banca):
-    """Conta operações; reinicia os gales da própria banca a cada 20 fechadas."""
+    """Conta operações fechadas para as janelas de assertividade."""
     global sinais_fechados_janela_global
     global wins_base_janela_global, losses_base_janela_global
     with estado_lock:
         dados = estado_frentes[banca]
         dados["sinais_fechados_janela"] += 1
-        dados["sinais_desde_reset_gale"] += 1
         sinais_fechados_janela_global += 1
-
-        if dados["sinais_desde_reset_gale"] >= 20:
-            dados["gale_progression_level"] = GALES_INICIAIS
-            dados["gale_atual"] = GALES_INICIAIS
-            dados["gales_reativos"] = GALES_INICIAIS
-            dados["sinais_desde_reset_gale"] = 0
-            log.info("GALES REINICIADOS | banca=%s | operacoes_fechadas=20 | gales=%s",
-                     banca, GALES_INICIAIS)
 
         if sinais_fechados_janela_global >= 100:
             wins_base_janela_global = stats["wins"]
@@ -2157,8 +2147,8 @@ def snapshot_gestao_global():
             "recuperacao_pendente_por_banca": prejuizo_por_banca,
             "recuperacoes_em_curso": sorted(recuperacoes_em_curso),
             "entradas_globais_aceitas": entradas_globais_aceitas,
-            "limite_reset_gale_por_banca": 20,
-            "regra_gales": "começa em 5; win -1; loss +2; mínimo 0; multiplicador x2; reinício individual após 20 operações fechadas.",
+            "reinicializacao_gales_por_contagem": False,
+            "regra_gales": "começa em 0; win -1 (mínimo 0); loss +2; multiplicador x2; sem reinício por quantidade de operações.",
             "recuperacao_percentual": RECUPERACAO_PERCENTUAL,
             "pre_stop_loss_brl": PRE_STOP_LOSS_BRL,
             "assertividade_global": taxa_global_janela_real(),
@@ -2167,14 +2157,6 @@ def snapshot_gestao_global():
             "sinais_encerrados_no_ciclo_assertividade": sinais_fechados_janela_global,
             "limite_reset_assertividade_global": 100,
 
-            "sinais_desde_reset_gale_por_banca": {
-                banca: estado_frentes[banca]["sinais_desde_reset_gale"]
-                for banca in BANCAS
-            },
-            "sinais_ate_reset_gale_por_banca": {
-                banca: 20 - estado_frentes[banca]["sinais_desde_reset_gale"]
-                for banca in BANCAS
-            },
             "gales_proximos": estado_frentes[BANCAS[0]]["gale_progression_level"],
             "assertividade_por_banca": assertividade_por_banca,
             "gales_por_banca": {
@@ -2206,8 +2188,8 @@ def snapshot_gestao_global():
             "envios_indeterminados_count": len(envios_indeterminados),
             "ordens_pendentes": len(ordens_pendentes),
             "ciclos": "ilimitados",
-            "regra_gales": f"Começa com 5; win reduz 1 gale; loss adiciona 2; reinicia a cada 20 operações fechadas.",
-            "regra_recuperacao": "Recupera 100% do saldo líquido negativo da própria banca.",
+            "regra_gales": f"Começa com 0; win reduz 1 gale (mínimo 0); loss adiciona 2; sem reinício por contagem de operações.",
+            "regra_recuperacao": "Após qualquer operação com perda líquida, recuperação individual pendente; próxima entrada = entrada-base + perda pendente, independentemente do resultado acumulado da banca.",
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
         }
@@ -2256,7 +2238,6 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
             return False, "saldo_indisponivel", contexto
 
         prejuizo_aplicado = 0.0
-        recuperacao_diferida = False
         try:
             if nivel == 0:
                 entrada_brl = ENTRADA_BASE_BRL
@@ -2265,26 +2246,15 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
                     pendente_anterior = float(estado_frentes[banca]["recuperacao_pendente"])
                 if pendente_anterior > 0:
                     prejuizo_aplicado = pendente_anterior
-                    payout = obter_payout_digital(ativo, expiracao, direcao, ENTRADA_MINIMA)
-                    if payout is None:
-                        # Sem payout não dá para dimensionar uma recuperação exata.
-                        # Na PRACTICE, continua com a entrada-base e mantém o saldo
-                        # pendente; o resultado liquidado ajustará a recuperação.
-                        recuperacao_diferida = True
-                        log.warning(
-                            "RECUPERACAO ADIADA | banca=%s | motivo=payout_indisponivel | "
-                            "entrada_base=%.2f | pendente=%.2f",
-                            banca, base_para_entrada, pendente_anterior,
-                        )
-                    else:
-                        base_para_entrada = max(
-                            ENTRADA_MINIMA,
-                            calcular_entrada_recuperacao(pendente_anterior, payout, saldo),
-                        )
-                        log.info(
-                            "RECUPERACAO 100%% | banca=%s | perda_pendente=%.2f | payout=%.4f | stake_base=%.2f",
-                            banca, pendente_anterior, payout, base_para_entrada,
-                        )
+                    # A recuperação soma a perda pendente à entrada-base:
+                    # perda de R$ 6 + base de R$ 2 resulta em próxima entrada de R$ 8.
+                    base_para_entrada = round(base_para_entrada + pendente_anterior, 2)
+                    log.info(
+                        "RECUPERACAO 100%% | banca=%s | prejuizo_pendente=%.2f | "
+                        "entrada_base=%.2f | stake_base=%.2f",
+                        banca, pendente_anterior,
+                        base_para_entrada - pendente_anterior, base_para_entrada,
+                    )
             else:
                 prejuizo_aplicado = float(contexto.get("prejuizo_alocado", 0.0))
                 entrada_brl = float(contexto.get("entrada_brl", ENTRADA_BASE_BRL))
@@ -2311,7 +2281,6 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
                     "prejuizo_alocado": prejuizo_aplicado,
                     "meta_lucro_contrato": 0.0,
                     "payout_recuperacao": None,
-                    "recuperacao_diferida": recuperacao_diferida,
                     "resultado_centavos": 0,
                     "primeira_ordem": None,
                     "ultimo_nivel": -1,
@@ -2623,8 +2592,8 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
         gales = int(contexto["gales"])
         log.info(
             "GESTAO | banca=%s | operação=%s | entrada_base=%s %.2f | gales_disponiveis=%s | "
-            "regra=win_menos1_loss_mais1_min2_max5 | multiplicador=x%.1f | recuperação=100%%_se_negativa | "
-            "pre_stop_brl=%.2f | reset_gales=20_operacoes | conta=PRACTICE",
+            "regra=win_menos1_loss_mais2_min0_sem_teto | multiplicador=x%.1f | recuperação=base_mais_perda_pendente | "
+            "pre_stop_brl=%.2f | reset_gales=desativado_por_contagem | conta=PRACTICE",
             banca, contexto["numero"], getattr(api, "currency", "USD"),
             contexto["entrada"], gales, MULTIPLICADOR_GALE, PRE_STOP_LOSS_BRL,
         )
@@ -2698,7 +2667,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
                 f"🏦 {banca} | {ativo}\n"
                 f"⏱ M{timeframe_analise} / Digital M{expiracao}\n"
                 f"💵 Resultado líquido da operação: {getattr(api, 'currency', 'USD')} {liquido:.2f}\n"
-                f"🔢 Gales: win -1, loss +2; reinício a cada 20 operações fechadas (mín. {GALES_MINIMOS}, sem teto fixo)\n"
+                f"🔢 Próximos gales: {estado} | win -1, loss +2; sem reset por contagem\n"
                 f"📊 Total: {stats['wins']} WIN / {stats['losses']} LOSS\n"
                 f"💰 Saldo IQ Option PRACTICE: {texto_saldo()} {getattr(api, 'currency', '')}"
             )
@@ -3313,11 +3282,7 @@ def monitor_practice():
             "losses_ciclo_assertividade": placar_global_janela_real()[1],
             "sinais_encerrados_no_ciclo_assertividade": sinais_fechados_janela_global,
             "limite_reset_assertividade_global": 100,
-            "limite_reset_gale_por_banca": 20,
-            "operacoes_ate_reset_por_banca": {
-                banca: 20 - estado_frentes[banca]["sinais_desde_reset_gale"]
-                for banca in BANCAS
-            },
+            "reinicializacao_gales_por_contagem": False,
         }
         frentes = {
             nome: {
@@ -3471,9 +3436,9 @@ log.info(
 log.info("ENTRADA BASE = R$ %.2f | mínimo de entrada IQ Option BRL %.2f", ENTRADA_BASE_BRL, ENTRADA_MINIMA)
 
 log.info(
-    "GERENCIAMENTO | %s bancas independentes | entrada fixa R$ %.2f | recuperação 100%% após loss líquido | "
+    "GERENCIAMENTO | %s bancas independentes | entrada fixa R$ %.2f | recuperação soma perda à entrada-base | "
     "gales iniciais=%s, mínimo=%s, loss +2, win -1, sem teto fixo, multiplicador=x%.1f | "
-    "reset dos gales a cada 20 operações fechadas | pré-stop BRL %.2f | stop-win BRL %.2f | TIMEFRAMES: %s",
+    "sem reset dos gales por contagem | pré-stop BRL %.2f | stop-win BRL %.2f | TIMEFRAMES: %s",
     QTD_BANCAS, ENTRADA_BASE_BRL, GALES_INICIAIS, GALES_MINIMOS, MULTIPLICADOR_GALE, PRE_STOP_LOSS_BRL, STOP_WIN_BRL,
     " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))
 )

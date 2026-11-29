@@ -2212,9 +2212,8 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
             if banca in envios_indeterminados:
                 log.warning("SINAL BLOQUEADO | banca=%s | ativo=%s | motivo=envio_indeterminado", banca, ativo)
                 return False, "banca_com_envio_indeterminado", contexto
-            if nivel == 0 and envios_indeterminados:
-                log.warning("SINAL BLOQUEADO | banca=%s | ativo=%s | motivo=conciliacao_de_ordem_pendente", banca, ativo)
-                return False, "outra_ordem_em_conciliacao", contexto
+            # Um envio incerto isola somente sua própria banca. As demais continuam
+            # operando com sinais distintos e reservas independentes.
             if any(o["banca"] == banca for o in ordens_pendentes.values()):
                 log.warning("SINAL BLOQUEADO | banca=%s | ativo=%s | motivo=ordem_ja_pendente", banca, ativo)
                 return False, "ordem_ja_pendente", contexto
@@ -2688,9 +2687,6 @@ def reservar_banca(ativo, direcao, score, timeframe, expiracao):
     if direcao not in ("call", "put"):
         return None
     with estado_lock:
-        if envios_indeterminados:
-            log.warning("SINAL SEM RESERVA | ativo=%s | motivo=conciliacao_de_ordem_pendente", ativo)
-            return None
         if ativo in ativos_em_uso:
             log.warning("SINAL SEM RESERVA | ativo=%s | M%s | motivo=ativo_em_uso", ativo, timeframe)
             return None

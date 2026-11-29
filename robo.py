@@ -1662,10 +1662,18 @@ def executar_ordem(banca, ativo, valor, direcao, expiracao, profit_target=None):
     payout_confirmado = (
         payout is not None and math.isfinite(float(payout)) and float(payout) > 0
     )
-    if not payout_confirmado:
+    if payout_confirmado:
+        payout = float(payout)
+        payout_log = "%.2f" % payout
+    elif ativo.endswith("-OTC") and garantir_practice():
+        payout = None
+        payout_log = "NAO_CONFIRMADO"
+        log.warning(
+            "PAYOUT AUSENTE IGNORADO | somente PRACTICE OTC | banca=%s | ativo=%s | stake=%.2f",
+            banca, ativo, valor
+        )
+    else:
         return recusar("payout_digital_nao_confirmado")
-    payout = float(payout)
-    payout_log = "%.2f" % payout
     try:
         envio, motivo = _preparar_envio_v2(cliente, ativo, valor, direcao, expiracao, profit_target)
     except Exception as erro:
@@ -2854,7 +2862,9 @@ def scanner_timeframe(
                     payout_candidato = obter_payout_digital(
                         ativo, expiracao, resultado["direcao"]
                     )
-                    if payout_candidato is None:
+                    if payout_candidato is None and not (
+                        ativo.endswith("-OTC") and garantir_practice()
+                    ):
                         log.info(
                             "SINAL IGNORADO | ativo=%s | direcao=%s | M%s | "
                             "motivo=payout_digital_nao_confirmado",

@@ -1562,6 +1562,21 @@ def consultar_confirmacao_envio(banca):
         envio["resposta_terminal"] = resposta
         ok, resultado = _normalizar_confirmacao(resposta)
     if ok is not None:
+        if ok:
+            # Algumas respostas da API podem repetir um identificador antigo.
+            # Nesse caso, confirme a compra no extrato antes de registrar ou liberar a banca.
+            with estado_lock:
+                ids_conhecidos = {str(x) for x in set(ordens_pendentes) | set(ordens_liquidadas)}
+            if str(resultado) in ids_conhecidos:
+                envio["falha_envio"] = True
+                envio.pop("resposta_terminal", None)
+                envio["statement_next_at"] = 0
+                log.warning(
+                    "ID DE ORDEM REPETIDO | banca=%s | ativo=%s | order_id=%s | "
+                    "confirmacao_pelo_extrato=true",
+                    banca, envio.get("ativo"), resultado,
+                )
+                return None, "order_id_repetido_conciliar_extrato"
         with _envios_digitais_lock:
             _envios_digitais.pop(banca, None)
         if ok:
@@ -2352,7 +2367,11 @@ def confirmar_ordem_gerida(banca, ativo, nivel, valor, order_id, contexto):
     """Confirmação imediata ou tardia compartilha a mesma transição contábil."""
     global entradas_globais_aceitas
     with estado_lock:
-        if not isinstance(order_id, (int, str)) or isinstance(order_id, bool) or not order_id or order_id in ordens_pendentes or order_id in ordens_liquidadas:
+        id_repetido = any(
+            str(conhecido) == str(order_id)
+            for conhecido in set(ordens_pendentes) | set(ordens_liquidadas)
+        )
+        if not isinstance(order_id, (int, str)) or isinstance(order_id, bool) or not order_id or id_repetido:
             marcar_envio_indeterminado(banca, ativo, nivel, valor, "identificador de ordem inválido ou repetido")
             envios_indeterminados[banca]["contexto"] = dict(contexto)
             return None, "order_id_invalido_ou_repetido", contexto

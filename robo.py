@@ -239,17 +239,10 @@ def converter_brl_para_conta(valor_brl, cliente=None):
     )
 
 def obter_entrada_base(saldo=None):
-    """Converte a referência de US$ 1 para BRL e respeita o mínimo da IQ Option."""
+    """Converte a entrada fixa em BRL para a moeda da conta e respeita o mínimo."""
     del saldo
     cliente = api or _cliente_conectando
-    try:
-        taxa_usd_brl = Decimal(str(getattr(cliente, "usd_to_brl", None)))
-    except Exception:
-        taxa_usd_brl = Decimal("0")
-    if not taxa_usd_brl.is_finite() or taxa_usd_brl <= 0:
-        convertido = Decimal(str(ENTRADA_BASE_BRL))
-    else:
-        convertido = Decimal(str(ENTRADA_BASE_BRL)) / taxa_usd_brl
+    convertido = Decimal(str(converter_brl_para_conta(ENTRADA_BASE_BRL, cliente)))
     minimo = Decimal(str(ENTRADA_MINIMA))
     return float(max(minimo, convertido).quantize(Decimal("0.01"), rounding=ROUND_UP))
 

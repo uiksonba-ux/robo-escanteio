@@ -190,12 +190,12 @@ PRE_STOP_LOSS_BRL = 100.0
 # Expired portfolio rows are ignored after a settlement grace period.
 PORTFOLIO_EXPIRY_GRACE_SECONDS = 300
 
-QTD_BANCAS = 30
+QTD_BANCAS = 3
 
 # Estatística por banca em janelas de 100 operações; os gales não reiniciam por contagem de operações.
 
-# Entrada fixa de R$ 2,00, convertida apenas se a moeda da conta for diferente de BRL.
-ENTRADA_BASE_BRL = 2.00
+# Entrada fixa de R$ 10,00, convertida apenas se a moeda da conta for diferente de BRL.
+ENTRADA_BASE_BRL = 10.00
 META_LUCRO_BRL = 0.00
 META_LUCRO_OPERACAO_BRL = 0.00
 STOP_WIN_BRL = 50.00
@@ -274,7 +274,7 @@ TIMEFRAMES = {
             1 if timeframe in _TIMEFRAMES_NATIVOS else timeframe
         ),
     }
-    for timeframe in (1, 5, 15)
+    for timeframe in (1,)
 }
 
 
@@ -2255,8 +2255,8 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
                     pendente_anterior = float(estado_frentes[banca]["recuperacao_pendente"])
                 if pendente_anterior > 0:
                     prejuizo_aplicado = pendente_anterior
-                    # A recuperação soma a perda pendente à entrada-base:
-                    # perda de R$ 6 + base de R$ 2 resulta em próxima entrada de R$ 8.
+                    # Recupera somente se o resultado líquido individual da banca estiver negativo.
+                    # O pendente representa esse déficit; a entrada-base soma 100% dele.
                     base_para_entrada = round(base_para_entrada + pendente_anterior, 2)
                     log.info(
                         "RECUPERACAO 100%% | banca=%s | prejuizo_pendente=%.2f | "
@@ -2479,8 +2479,8 @@ def finalizar_operacao_global(banca):
             local = em_centavos(dados["resultado_liquido"]) + resultado_operacao
             dados["resultado_liquido"] = local / 100
             dados["prejuizo_acumulado"] = max(0, -local) / 100
-            pendente_anterior_centavos = max(0, em_centavos(dados["recuperacao_pendente"]))
-            pendente_atual_centavos = max(0, pendente_anterior_centavos - resultado_operacao)
+            # Recuperação acompanha apenas o déficit líquido atual desta banca.
+            pendente_atual_centavos = max(0, -local)
             dados["recuperacao_pendente"] = round(
                 pendente_atual_centavos / 100 * RECUPERACAO_PERCENTUAL, 2
             )
@@ -2634,7 +2634,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
             f"📈 Análise M{timeframe_analise} / Digital M{expiracao}\n"
             f"🔥 Score: {score}/100\n"
             f"💵 Entrada-base: {getattr(api, 'currency', 'USD')} {contexto['entrada']:.2f}\n"
-            f"♻️ Recuperação de 100% após loss líquido; wins reduzem o pendente\n"
+            f"♻️ Recuperação de 100% somente se o saldo líquido da banca ficar negativo\n"
             f"🛡 Pré-stop loss: R$ {PRE_STOP_LOSS_BRL:.2f}\n"
             f"🔢 Gales disponíveis: {gales} | win -1, loss +2 | mínimo {GALES_MINIMOS}, sem teto fixo | x{MULTIPLICADOR_GALE:g}\n"
             "⏳ Sem venda antecipada: aguardar o vencimento para o payout do contrato.\n"
@@ -3446,10 +3446,10 @@ log.info(
 log.info("ENTRADA BASE = R$ %.2f | mínimo de entrada IQ Option BRL %.2f", ENTRADA_BASE_BRL, ENTRADA_MINIMA)
 
 log.info(
-    "GERENCIAMENTO | %s bancas independentes | entrada fixa R$ %.2f | recuperação soma perda à entrada-base | "
+    "GERENCIAMENTO | %s bancas independentes | entrada fixa R$ %.2f | recuperação=%.0f%% somente se banca negativa | "
     "gales iniciais=%s, mínimo=%s, loss +2, win -1, sem teto fixo, multiplicador=x%.1f | "
     "sem reset dos gales por contagem | pré-stop BRL %.2f | stop-win BRL %.2f | TIMEFRAMES: %s",
-    QTD_BANCAS, ENTRADA_BASE_BRL, GALES_INICIAIS, GALES_MINIMOS, MULTIPLICADOR_GALE, PRE_STOP_LOSS_BRL, STOP_WIN_BRL,
+    QTD_BANCAS, ENTRADA_BASE_BRL, RECUPERACAO_PERCENTUAL * 100, GALES_INICIAIS, GALES_MINIMOS, MULTIPLICADOR_GALE, PRE_STOP_LOSS_BRL, STOP_WIN_BRL,
     " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))
 )
 

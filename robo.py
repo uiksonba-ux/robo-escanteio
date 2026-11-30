@@ -190,7 +190,7 @@ PRE_STOP_LOSS_BRL = 100.0
 # Expired portfolio rows are ignored after a settlement grace period.
 PORTFOLIO_EXPIRY_GRACE_SECONDS = 300
 
-QTD_BANCAS = 10
+QTD_BANCAS = 30
 
 # Estatística por banca em janelas de 100 operações; os gales não reiniciam por contagem de operações.
 
@@ -274,7 +274,7 @@ TIMEFRAMES = {
             1 if timeframe in _TIMEFRAMES_NATIVOS else timeframe
         ),
     }
-    for timeframe in (1,)
+    for timeframe in (1, 5, 15)
 }
 
 

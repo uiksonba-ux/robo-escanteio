@@ -195,7 +195,7 @@ QTD_BANCAS = 3
 # Estatística por banca em janelas de 100 operações; os gales não reiniciam por contagem de operações.
 
 # Entrada fixa de R$ 10,00, convertida apenas se a moeda da conta for diferente de BRL.
-ENTRADA_BASE_BRL = 10.00
+ENTRADA_BASE_BRL = 2.00
 META_LUCRO_BRL = 0.00
 META_LUCRO_OPERACAO_BRL = 0.00
 STOP_WIN_BRL = 50.00

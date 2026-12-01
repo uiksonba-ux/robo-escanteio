@@ -186,7 +186,7 @@ GALES_POR_CICLO = GALES_INICIAIS
 MAX_GALES = None
 
 RECUPERACAO_PERCENTUAL = 1.0
-PRE_STOP_LOSS_BRL = 300.0
+PRE_STOP_LOSS_BRL = 126.0
 # Expired portfolio rows are ignored after a settlement grace period.
 PORTFOLIO_EXPIRY_GRACE_SECONDS = 300
 

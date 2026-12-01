@@ -5,7 +5,7 @@ import logging
 import threading
 import hmac
 import requests
-from decimal import Decimal, ROUND_HALF_UP, ROUND_UP
+from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP, ROUND_UP
 
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -18,7 +18,7 @@ from iq_option_client import IQOptionClient
 # VERSÃO
 # ============================================================
 
-VERSAO = "BASKARAIDO-IQ-PRACTICE-1BANCA-START0-RECOVERY-NEG-PCT1-LOSS2-WIN1-MINBRL2-X2-M1"
+VERSAO = "BASKARAIDO-IQ-PRACTICE-1BANCA-START0-RECOVERY-NEG-PCT1-LOSS2-WIN1-MINBRL2-X2-M1-PRESTOP-33PCT-SALDO-ATUAL"
 
 app = Flask(__name__)
 
@@ -186,7 +186,7 @@ GALES_POR_CICLO = GALES_INICIAIS
 MAX_GALES = None
 
 RECUPERACAO_PERCENTUAL = 1.0
-PRE_STOP_LOSS_BRL = 100.0
+PRE_STOP_LOSS_PERCENTUAL = Decimal("1") / Decimal("3")
 # Expired portfolio rows are ignored after a settlement grace period.
 PORTFOLIO_EXPIRY_GRACE_SECONDS = 300
 
@@ -619,7 +619,7 @@ def conectar():
             f"🏦 {QTD_BANCAS} bancas independentes | sinais diferentes | gestão individual\n"
             f"⏱ {' · '.join(f'M{tf}' for tf in sorted(TIMEFRAMES))} | Opções digitais CALL/PUT\n"
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
-            f"🛡 Pré-stop loss: R$ {PRE_STOP_LOSS_BRL:.2f}\n"
+            "🛡 Pré-stop loss: 1/3 do saldo PRACTICE atual, recalculado a cada entrada\n"
             f"📈 Gales: começa em {GALES_INICIAIS}, win -1, loss +2; multiplicador X{MULTIPLICADOR_GALE:g}\n"
             "♻️ Recuperação: 100% do déficit somente se a banca ficar negativa\n"
             "🔄 Gales sem reinício automático por contagem de operações\n"
@@ -2046,9 +2046,36 @@ def calcular_entrada_recuperacao(perda_anterior, payout_liquido, saldo=None, luc
     return float(entrada)
 
 
-def obter_limite_pre_stop_loss_conta():
-    """Converte o pré-stop de BRL para a moeda da conta IQ Option PRACTICE."""
-    return converter_brl_para_conta(PRE_STOP_LOSS_BRL)
+def obter_limite_pre_stop_loss_conta(saldo=None):
+    """Calcula um terço do saldo PRACTICE atual, na moeda da conta."""
+    if saldo is None:
+        saldo = ultimo_saldo_demo
+    try:
+        saldo_conta = Decimal(str(saldo))
+    except Exception:
+        saldo_conta = Decimal("0")
+    if not saldo_conta.is_finite() or saldo_conta < 0:
+        saldo_conta = Decimal("0")
+    return float((saldo_conta * PRE_STOP_LOSS_PERCENTUAL).quantize(
+        Decimal("0.01"), rounding=ROUND_DOWN
+    ))
+
+
+def obter_limite_pre_stop_loss_brl(saldo=None):
+    """Converte o limite dinâmico da moeda da conta para BRL para exibição."""
+    limite_conta = Decimal(str(obter_limite_pre_stop_loss_conta(saldo)))
+    cliente = api or _cliente_conectando
+    if cliente is None or getattr(cliente, "currency", None) in (None, "BRL"):
+        return float(limite_conta)
+    try:
+        taxa = Decimal(str(getattr(cliente, "usd_to_brl", None)))
+    except Exception:
+        taxa = Decimal("0")
+    if not taxa.is_finite() or taxa <= 0:
+        return None
+    return float((limite_conta * taxa).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    ))
 
 
 def obter_stop_win_conta():
@@ -2056,13 +2083,13 @@ def obter_stop_win_conta():
     return converter_brl_para_conta(STOP_WIN_BRL)
 
 
-def pre_stop_loss_atingido(perda_confirmada, proxima_entrada=0.0):
-    """Pré-stop desativado quando o limite está zerado."""
-    if PRE_STOP_LOSS_BRL <= 0:
+def pre_stop_loss_atingido(perda_confirmada, proxima_entrada=0.0, saldo=None):
+    """Bloqueia quando a perda acumulada e a próxima entrada atingem 1/3 do saldo atual."""
+    limite_centavos = em_centavos(obter_limite_pre_stop_loss_conta(saldo))
+    if limite_centavos <= 0:
         return False
     perda_centavos = max(0, em_centavos(perda_confirmada))
     proxima_centavos = max(0, em_centavos(proxima_entrada))
-    limite_centavos = em_centavos(obter_limite_pre_stop_loss_conta())
     return perda_centavos >= limite_centavos or perda_centavos + proxima_centavos > limite_centavos
 
 
@@ -2084,13 +2111,13 @@ def reiniciar_gestao_banca_apos_pre_stop(banca, perda_operacao):
         dados["recuperacao_estendida"] = False
         recuperacoes_em_curso.discard(banca)
     log.warning(
-        "PRE-STOP LOSS | banca=%s | perda_conta=%.2f | limite_brl=%.2f | "
+        "PRE-STOP LOSS | banca=%s | perda_conta=%.2f | limite_conta=%.2f | limite_brl=%.2f | "
         "banca_reiniciada=true | recuperacao_zerada=true | historico_global_preservado=true | conta=PRACTICE",
-        banca, perda_operacao, PRE_STOP_LOSS_BRL
+        banca, perda_operacao, obter_limite_pre_stop_loss_conta(), obter_limite_pre_stop_loss_brl() or 0.0
     )
     telegram(
         f"🛑 PRÉ STOP-LOSS | {banca}\n"
-        f"Limite de R$ {PRE_STOP_LOSS_BRL:.2f} atingido. "
+        f"Limite dinâmico (1/3 do saldo atual): R$ {obter_limite_pre_stop_loss_brl() or 0.0:.2f}. "
         "Gestão da banca reiniciada e recuperação zerada; o histórico global foi mantido. "
         "A banca voltará a operar pela entrada-base. IQ Option PRACTICE"
     )
@@ -2162,7 +2189,7 @@ def snapshot_gestao_global():
             "reinicializacao_gales_por_contagem": False,
             "regra_gales": "começa em 0; win -1 (mínimo 0); loss +2; multiplicador x2; sem reinício por quantidade de operações.",
             "recuperacao_percentual": RECUPERACAO_PERCENTUAL,
-            "pre_stop_loss_brl": PRE_STOP_LOSS_BRL,
+            "pre_stop_loss_brl": obter_limite_pre_stop_loss_brl(),
             "assertividade_global": taxa_global_janela_real(),
             "wins_ciclo_assertividade": placar_global_janela_real()[0],
             "losses_ciclo_assertividade": placar_global_janela_real()[1],
@@ -2186,12 +2213,12 @@ def snapshot_gestao_global():
                 for nivel in range(maior_gale_atual + 1)
             },
             "multiplicador_gale": MULTIPLICADOR_GALE,
-            "pre_stop_loss_brl": PRE_STOP_LOSS_BRL,
+            "pre_stop_loss_brl": obter_limite_pre_stop_loss_brl(),
             "pre_stop_loss_conta": obter_limite_pre_stop_loss_conta(),
+            "pre_stop_loss_percentual": float(PRE_STOP_LOSS_PERCENTUAL * 100),
             "regra_pre_stop_loss": (
-                f"Ativo: encerra a recuperação e reinicia a gestão quando a perda acumulada, "
-                f"considerando a próxima entrada, alcançar R$ {PRE_STOP_LOSS_BRL:.2f}."
-                if PRE_STOP_LOSS_BRL > 0 else "Desativado por configuração."
+                "Ativo: bloqueia/reinicia quando a perda acumulada, incluindo a próxima entrada, "
+                "alcança 1/3 do saldo PRACTICE atual."
             ),
             "multiplicadores_por_gales": {str(nivel): valor for nivel, valor in MULTIPLICADORES_POR_GALES.items()},
             "recuperacao_percentual": RECUPERACAO_PERCENTUAL,
@@ -2304,9 +2331,9 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
             comprometido = sum(o["valor"] for o in ordens_pendentes.values())
             disponivel = saldo - comprometido - sum(reservas_pendentes.values())
             perda_atual_centavos = max(0, -(em_centavos(estado_frentes[banca]["resultado_liquido"]) + (contexto["resultado_centavos"] if nivel > 0 else 0)))
-            bloqueio_pre_stop = pre_stop_loss_atingido(perda_atual_centavos / 100, valor)
+            bloqueio_pre_stop = pre_stop_loss_atingido(perda_atual_centavos / 100, valor, saldo)
             if bloqueio_pre_stop:
-                log.warning("SINAL BLOQUEADO | banca=%s | motivo=pre_stop_loss | perda_atual=%.2f | proxima_entrada=%.2f | limite_brl=%.2f", banca, perda_atual_centavos / 100, valor, PRE_STOP_LOSS_BRL)
+                log.warning("SINAL BLOQUEADO | banca=%s | motivo=pre_stop_loss | perda_atual=%.2f | proxima_entrada=%.2f | limite_conta=%.2f | limite_brl=%.2f", banca, perda_atual_centavos / 100, valor, obter_limite_pre_stop_loss_conta(saldo), obter_limite_pre_stop_loss_brl(saldo) or 0.0)
             if bloqueio_pre_stop:
                 reservas_pendentes.pop(banca, None)
             elif valor > disponivel or valor < ENTRADA_MINIMA:
@@ -2608,9 +2635,9 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
         log.info(
             "GESTAO | banca=%s | operação=%s | entrada_base=%s %.2f | gales_disponiveis=%s | "
             "regra=win_menos1_loss_mais2_min0_sem_teto | multiplicador=x%.1f | recuperação=base_mais_perda_pendente | "
-            "pre_stop_brl=%.2f | reset_gales=desativado_por_contagem | conta=PRACTICE",
+            "pre_stop=1/3_saldo_atual | reset_gales=desativado_por_contagem | conta=PRACTICE",
             banca, contexto["numero"], getattr(api, "currency", "USD"),
-            contexto["entrada"], gales, MULTIPLICADOR_GALE, PRE_STOP_LOSS_BRL,
+            contexto["entrada"], gales, MULTIPLICADOR_GALE,
         )
         with estado_lock:
             estado_frentes[banca]["ultimo_sinal"] = {
@@ -2637,7 +2664,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
             f"🔥 Score: {score}/100\n"
             f"💵 Entrada-base: {getattr(api, 'currency', 'USD')} {contexto['entrada']:.2f}\n"
             f"♻️ Recuperação de 100% somente se o saldo líquido da banca ficar negativo\n"
-            f"🛡 Pré-stop loss: R$ {PRE_STOP_LOSS_BRL:.2f}\n"
+            "🛡 Pré-stop loss: 1/3 do saldo PRACTICE atual\n"
             f"🔢 Gales disponíveis: {gales} | win -1, loss +2 | mínimo {GALES_MINIMOS}, sem teto fixo | x{MULTIPLICADOR_GALE:g}\n"
             "⏳ Sem venda antecipada: aguardar o vencimento para o payout do contrato.\n"
             "🧪 IQ Option PRACTICE"
@@ -3450,8 +3477,8 @@ log.info("ENTRADA = %.0f%% do saldo | mínimo R$ %.2f", ENTRADA_PERCENTUAL * 100
 log.info(
     "GERENCIAMENTO | %s banca(s) | entrada=%.0f%% do saldo (mínimo R$ %.2f) | recuperação=%.0f%% somente se banca negativa | "
     "gales iniciais=%s, mínimo=%s, loss +2, win -1, sem teto fixo, multiplicador=x%.1f | "
-    "sem reset dos gales por contagem | pré-stop BRL %.2f | stop-win BRL %.2f | TIMEFRAMES: %s",
-    QTD_BANCAS, ENTRADA_PERCENTUAL * 100, ENTRADA_BASE_BRL, RECUPERACAO_PERCENTUAL * 100, GALES_INICIAIS, GALES_MINIMOS, MULTIPLICADOR_GALE, PRE_STOP_LOSS_BRL, STOP_WIN_BRL,
+    "sem reset dos gales por contagem | pré-stop=1/3 do saldo PRACTICE atual | stop-win BRL %.2f | TIMEFRAMES: %s",
+    QTD_BANCAS, ENTRADA_PERCENTUAL * 100, ENTRADA_BASE_BRL, RECUPERACAO_PERCENTUAL * 100, GALES_INICIAIS, GALES_MINIMOS, MULTIPLICADOR_GALE, STOP_WIN_BRL,
     " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))
 )
 

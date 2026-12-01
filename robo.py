@@ -190,7 +190,7 @@ PRE_STOP_LOSS_PERCENTUAL = Decimal("1") / Decimal("3")
 # Expired portfolio rows are ignored after a settlement grace period.
 PORTFOLIO_EXPIRY_GRACE_SECONDS = 300
 
-QTD_BANCAS = 1
+QTD_BANCAS = 3
 
 # Estatística por banca em janelas de 100 operações; os gales não reiniciam por contagem de operações.
 

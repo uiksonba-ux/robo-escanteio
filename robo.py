@@ -18,7 +18,7 @@ from iq_option_client import IQOptionClient
 # VERSÃO
 # ============================================================
 
-VERSAO = "BASKARAIDO-IQ-PRACTICE-1BANCA-START0-RECOVERY-EACH-LOSS-PCT100-LOSS2-WIN1-MINBRL2-X2-M1-PRESTOP-33PCT-SALDO-ATUAL"
+VERSAO = "BASKARAIDO-IQ-PRACTICE-1BANCA-START0-RECOVERY-ONLY-NEGATIVE-BALANCE-PCT100-LOSS2-WIN1-MINBRL2-X2-M1-PRESTOP-33PCT-SALDO-ATUAL"
 
 app = Flask(__name__)
 
@@ -621,7 +621,7 @@ def conectar():
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
             "🛡 Pré-stop loss: 1/3 do saldo PRACTICE atual, recalculado a cada entrada\n"
             f"📈 Gales: começa em {GALES_INICIAIS}, win -1, loss +2; multiplicador X{MULTIPLICADOR_GALE:g}\n"
-            "♻️ Recuperação: 100% de cada operação encerrada em loss, mesmo com saldo acumulado positivo\n"
+            "♻️ Recuperação de 100% somente enquanto a banca estiver negativa\n"
             "🔄 Gales sem reinício automático por contagem de operações\n"
             f"🏁 Stop-win: R$ {STOP_WIN_BRL:.2f} por ciclo\n"
             "⏳ Aguardar o vencimento do contrato para liquidar"
@@ -2228,7 +2228,7 @@ def snapshot_gestao_global():
             "ordens_pendentes": len(ordens_pendentes),
             "ciclos": "ilimitados",
             "regra_gales": f"Começa com 0; win reduz 1 gale (mínimo 0); loss adiciona 2; sem reinício por contagem de operações.",
-            "regra_recuperacao": "Após qualquer operação com perda líquida, recuperação individual pendente; próxima entrada = entrada-base + perda pendente, independentemente do resultado acumulado da banca.",
+            "regra_recuperacao": "Recuperação de 100% somente quando o resultado líquido acumulado da banca estiver negativo; a próxima entrada soma a entrada-base e o déficit pendente."
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
         }
@@ -2284,7 +2284,7 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
                     pendente_anterior = float(estado_frentes[banca]["recuperacao_pendente"])
                 if pendente_anterior > 0:
                     prejuizo_aplicado = pendente_anterior
-                    # Aplica a recuperação pendente após qualquer loss fechado, independentemente do P&L acumulado.
+                    # Soma o déficit pendente apenas quando o resultado acumulado da banca está negativo.
                     base_para_entrada = round(base_para_entrada + pendente_anterior, 2)
                     log.info(
                         "RECUPERACAO 100%% | banca=%s | prejuizo_pendente=%.2f | "
@@ -2507,21 +2507,11 @@ def finalizar_operacao_global(banca):
             local = em_centavos(dados["resultado_liquido"]) + resultado_operacao
             dados["resultado_liquido"] = local / 100
             dados["prejuizo_acumulado"] = max(0, -local) / 100
-            # A recuperação independe do lucro acumulado da banca:
-            # losses adicionam sua parcela recuperável; wins abatem o pendente.
-            pendente_anterior_centavos = max(
-                0, em_centavos(contexto.get("prejuizo_alocado", 0.0))
+            # Recuperação de 100% apenas sobre o déficit líquido acumulado da banca.
+            pendente_atual_centavos = max(0, -local)
+            dados["recuperacao_pendente"] = round(
+                pendente_atual_centavos / 100 * RECUPERACAO_PERCENTUAL, 2
             )
-            if resultado_operacao < 0:
-                perda_recuperavel = em_centavos(calcular_alvo_recuperacao(
-                    abs(resultado_operacao) / 100
-                ))
-                pendente_atual_centavos = pendente_anterior_centavos + perda_recuperavel
-            else:
-                pendente_atual_centavos = max(
-                    0, pendente_anterior_centavos - max(0, resultado_operacao)
-                )
-            dados["recuperacao_pendente"] = pendente_atual_centavos / 100
             dados["em_recuperacao"] = dados["recuperacao_pendente"] > 0
             if dados["em_recuperacao"]:
                 recuperacoes_em_curso.add(banca)
@@ -2672,7 +2662,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
             f"📈 Análise M{timeframe_analise} / Digital M{expiracao}\n"
             f"🔥 Score: {score}/100\n"
             f"💵 Entrada-base: {getattr(api, 'currency', 'USD')} {contexto['entrada']:.2f}\n"
-            f"♻️ Recuperação de 100% em cada loss, mesmo com saldo acumulado positivo\n"
+            f"♻️ Recuperação de 100% somente se a banca ficar negativa\n"
             "🛡 Pré-stop loss: 1/3 do saldo PRACTICE atual\n"
             f"🔢 Gales disponíveis: {gales} | win -1, loss +2 | mínimo {GALES_MINIMOS}, sem teto fixo | x{MULTIPLICADOR_GALE:g}\n"
             "⏳ Sem venda antecipada: aguardar o vencimento para o payout do contrato.\n"
@@ -3484,7 +3474,7 @@ log.info(
 log.info("ENTRADA = %.0f%% do saldo | mínimo R$ %.2f", ENTRADA_PERCENTUAL * 100, ENTRADA_BASE_BRL)
 
 log.info(
-    "GERENCIAMENTO | %s banca(s) | entrada=%.0f%% do saldo (mínimo R$ %.2f) | recuperação=%.0f%% de cada loss, independente do saldo acumulado | "
+    "GERENCIAMENTO | %s banca(s) | entrada=%.0f%% do saldo (mínimo R$ %.2f) | recuperação=%.0f%% somente se banca negativa | "
     "gales iniciais=%s, mínimo=%s, loss +2, win -1, sem teto fixo, multiplicador=x%.1f | "
     "sem reset dos gales por contagem | pré-stop=1/3 do saldo PRACTICE atual | stop-win BRL %.2f | TIMEFRAMES: %s",
     QTD_BANCAS, ENTRADA_PERCENTUAL * 100, ENTRADA_BASE_BRL, RECUPERACAO_PERCENTUAL * 100, GALES_INICIAIS, GALES_MINIMOS, MULTIPLICADOR_GALE, STOP_WIN_BRL,

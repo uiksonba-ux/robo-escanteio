@@ -2228,7 +2228,7 @@ def snapshot_gestao_global():
             "ordens_pendentes": len(ordens_pendentes),
             "ciclos": "ilimitados",
             "regra_gales": f"Começa com 0; win reduz 1 gale (mínimo 0); loss adiciona 2; sem reinício por contagem de operações.",
-            "regra_recuperacao": "Recuperação de 100% somente quando o resultado líquido acumulado da banca estiver negativo; a próxima entrada soma a entrada-base e o déficit pendente."
+            "regra_recuperacao": "Recuperação de 100% somente quando o resultado líquido acumulado da banca estiver negativo; a próxima entrada soma a entrada-base e o déficit pendente.",
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
         }

@@ -350,33 +350,27 @@ class IQOptionClient:
         raise IQOptionError("UsdBrlRateUnavailable")
 
     def get_active_symbols(self, refresh=False):
-        """Return open digital underlyings that also have a broker active id.
+        """Return currency-pair candidates from the current IQ Option catalog.
 
-        The binary/turbo catalog is used only to resolve active ids. A symbol is
-        exposed to the robot only when IQ Option lists it in the digital
-        underlying catalog and its digital schedule is open now.
+        The bundled ACTIVES dictionary is static and may contain stale names or
+        IDs. Read the live binary/turbo catalog, which carries current names
+        (including the current -op suffix) and IDs used to build digital orders.
         """
         now = time.monotonic()
-        if not refresh and self._symbols_cache and now - self._symbols_cache_at < 30:
+        if not refresh and self._symbols_cache and now - self._symbols_cache_at < 300:
             return dict(self._symbols_cache)
         with self._lock:
             if not self.check_connect():
                 raise IQOptionError("Disconnected")
             try:
                 init_info = self.api.get_all_init()
-                digital_info = self.api.get_digital_underlying_list_data()
             except Exception:
                 raise IQOptionError("DigitalCatalogUnavailable") from None
-
             result = init_info.get("result") if isinstance(init_info, dict) else None
             if not isinstance(result, dict):
                 raise IQOptionError("DigitalCatalogUnavailable")
 
-            def canonical(symbol):
-                value = str(symbol or "").strip().upper()
-                return value[:-3] if value.endswith("-OP") else value
-
-            active_ids = {}
+            symbols = {}
             for market in ("binary", "turbo"):
                 market_data = result.get(market)
                 actives = market_data.get("actives") if isinstance(market_data, dict) else None
@@ -397,47 +391,10 @@ class IQOptionClient:
                         active_id = int(raw_id)
                     except (TypeError, ValueError, OverflowError):
                         continue
-                    if active_id > 0:
-                        active_ids[canonical(symbol)] = active_id
-
-            underlyings = (
-                digital_info.get("underlying")
-                if isinstance(digital_info, dict) else None
-            )
-            if not isinstance(underlyings, list):
-                raise IQOptionError("DigitalCatalogUnavailable")
-
-            now_epoch = time.time()
-            symbols = {}
-            for item in underlyings:
-                if not isinstance(item, dict):
-                    continue
-                symbol = str(item.get("underlying") or "").strip().upper()
-                if not self._is_currency_pair(symbol):
-                    continue
-                active_id = active_ids.get(canonical(symbol))
-                if active_id is None:
-                    continue
-                schedule = item.get("schedule")
-                if not isinstance(schedule, list):
-                    continue
-                is_open = False
-                for window in schedule:
-                    if not isinstance(window, dict):
+                    if active_id <= 0:
                         continue
-                    try:
-                        start_at = float(window.get("open"))
-                        end_at = float(window.get("close"))
-                    except (TypeError, ValueError, OverflowError):
-                        continue
-                    if start_at <= now_epoch < end_at:
-                        is_open = True
-                        break
-                if not is_open:
-                    continue
-                OP_code.ACTIVES[symbol] = active_id
-                symbols[symbol] = {"market": "digital", "candidate": True}
-
+                    OP_code.ACTIVES[symbol] = active_id
+                    symbols[symbol] = {"market": "digital", "candidate": True}
         if not symbols:
             raise IQOptionError("DigitalCatalogUnavailable")
         self._symbols_cache = symbols

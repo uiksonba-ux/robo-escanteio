@@ -1671,9 +1671,10 @@ def executar_ordem(banca, ativo, valor, direcao, expiracao, profit_target=None):
         payout = None
         payout_log = "NAO_CONFIRMADO"
         log.warning(
-            "PAYOUT AUSENTE IGNORADO | somente PRACTICE | banca=%s | ativo=%s | stake=%.2f",
-            banca, ativo, valor
+            "PAYOUT DIGITAL AUSENTE | ordem bloqueada | banca=%s | ativo=%s",
+            banca, ativo
         )
+        return recusar("payout_digital_nao_confirmado")
     try:
         envio, motivo = _preparar_envio_v2(cliente, ativo, valor, direcao, expiracao, profit_target)
     except Exception as erro:

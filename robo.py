@@ -483,6 +483,7 @@ _chamadas_api = {}
 _cliente_conectando = None
 _sessao_lock = threading.RLock()
 PRAZO_CONSULTA_API = 5.0
+PRAZO_CATALOGO_API = 20.0
 PRAZO_ENVIO_DIGITAL = 10.0
 PRAZO_RESULTADO_DIGITAL = 900.0
 
@@ -568,24 +569,31 @@ def conectar():
         return False
     try:
         if conectado():
-            return True
-        if _cliente_conectando is None:
-            _cliente_conectando = IQOptionClient(
-                IQ_EMAIL, IQ_PASSWORD, base_stake_amount=ENTRADA_BASE_BRL
+            nova = api
+            if ATIVOS:
+                return True
+        else:
+            if _cliente_conectando is None:
+                _cliente_conectando = IQOptionClient(
+                    IQ_EMAIL, IQ_PASSWORD, base_stake_amount=ENTRADA_BASE_BRL
+                )
+            nova = _cliente_conectando
+            estado, resposta = chamada_api_limitada(
+                "connect", lambda: _conectar_na_sessao(nova), 30.0, nova
             )
-        nova = _cliente_conectando
-        estado, resposta = chamada_api_limitada(
-            "connect", lambda: _conectar_na_sessao(nova), 30.0, nova
-        )
-        if estado != "ok":
-            log.error("CONEXAO IQ OPTION INDISPONIVEL | estado=%s", estado)
-            if estado != "timeout":
-                _cliente_conectando = None
-            return False
-        _cliente_conectando = None
-        ok = isinstance(resposta, (tuple, list)) and len(resposta) >= 1 and resposta[0] is True
-        if not ok or not _confirmar_practice(nova):
-            return False
+            if estado != "ok":
+                log.error("CONEXAO IQ OPTION INDISPONIVEL | estado=%s", estado)
+                if estado != "timeout":
+                    _cliente_conectando = None
+                return False
+            _cliente_conectando = None
+            ok = isinstance(resposta, (tuple, list)) and len(resposta) >= 1 and resposta[0] is True
+            if not ok or not _confirmar_practice(nova):
+                return False
+            # Preserve the verified PRACTICE session while the live catalog loads.
+            # A catalog timeout will retry against this same connection, not relogin.
+            with _sessao_lock:
+                api = nova
 
         estado, saldo = chamada_api_limitada("balance", nova.get_balance, PRAZO_CONSULTA_API, nova)
         if estado != "ok" or isinstance(saldo, bool):
@@ -597,10 +605,11 @@ def conectar():
 
         estado, simbolos = chamada_api_limitada(
             "iq_active_symbols", lambda: nova.get_active_symbols(refresh=True),
-            PRAZO_CONSULTA_API, nova
+            PRAZO_CATALOGO_API, nova
         )
         if estado != "ok" or not isinstance(simbolos, dict) or not simbolos:
-            log.error("CATALOGO IQ OPTION INDISPONIVEL | nenhuma ordem será iniciada")
+            log.error("CATALOGO IQ OPTION INDISPONIVEL | estado=%s | resposta=%s | tentativa_nova_em=10s",
+                      estado, type(simbolos).__name__)
             return False
         ativos = sorted(simbolos)
         if not _sessao_lock.acquire(timeout=PRAZO_CONSULTA_API):

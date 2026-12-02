@@ -2601,7 +2601,8 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
         if not dados["ocupada"] or dados["ativo"] != ativo or dados["ciclo_em_execucao"]:
             return
         dados["ciclo_em_execucao"] = True
-    indice_ordem = 0
+    ordens_no_sinal = 0
+    indice_sequencia = 0
     perda_anterior_brl = None
     try:
         log.info(
@@ -2622,34 +2623,37 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
             f"🏦 {banca} | {ativo} | {direcao.upper()}\n"
             f"⏱ M{timeframe_analise} / Digital M{expiracao}\n"
             "💵 Sequência alternada: 2, 4, 8, 16, 32 / 32, 16, 8, 4, 2 (em reais)\n"
-            "♻️ Após cada loss: próxima entrada = 20% da perda, mínimo R$ 2\n"
+            "♻️ Após cada loss: próxima entrada = 20% da perda, mínimo R$ 2; recuperação é extra à sequência\n"
             "🎯 Continua no mesmo sinal até lucro líquido acima de R$ 10\n"
             "🧪 IQ Option PRACTICE"
         )
 
         while True:
-            if perda_anterior_brl is not None:
+            consome_degrau = perda_anterior_brl is None
+            if not consome_degrau:
                 stake_brl = max(ENTRADA_MINIMA, round(perda_anterior_brl * RECUPERACAO_PERCENTUAL, 2))
                 tipo_entrada = "RECUPERACAO"
             else:
-                posicao = indice_ordem % len(SEQUENCIA_ENTRADAS_BRL)
-                ciclo_sequencia = indice_ordem // len(SEQUENCIA_ENTRADAS_BRL)
+                posicao = indice_sequencia % len(SEQUENCIA_ENTRADAS_BRL)
+                ciclo_sequencia = indice_sequencia // len(SEQUENCIA_ENTRADAS_BRL)
                 sequencia = SEQUENCIA_ENTRADAS_BRL if ciclo_sequencia % 2 == 0 else tuple(reversed(SEQUENCIA_ENTRADAS_BRL))
                 stake_brl = float(sequencia[posicao])
                 tipo_entrada = "SEQUENCIA"
 
             ok, order_id, contexto = enviar_ordem_gerida(
                 banca, ativo, direcao, expiracao,
-                nivel=indice_ordem, valor_entrada_brl=stake_brl,
+                nivel=ordens_no_sinal, valor_entrada_brl=stake_brl,
             )
             if ok is None:
                 ok, order_id, contexto = aguardar_confirmacao_envio_gerido(banca)
             if not ok:
                 log.warning(
                     "SINAL SEQUENCIAL INTERROMPIDO | banca=%s | ativo=%s | ordem=%s | motivo=%s",
-                    banca, ativo, indice_ordem + 1, order_id,
+                    banca, ativo, ordens_no_sinal + 1, order_id,
                 )
                 return
+            if consome_degrau:
+                indice_sequencia += 1
 
             with estado_lock:
                 contexto_ativo = operacoes_ativas.get(banca)
@@ -2659,14 +2663,14 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
 
             log.info(
                 "ENTRADA SEQUENCIAL | banca=%s | ativo=%s | direcao=%s | ordem=%s | tipo=%s | stake_brl=%.2f | alvo_atual_brl=%.2f",
-                banca, ativo, direcao.upper(), indice_ordem + 1, tipo_entrada, stake_brl, STOP_WIN_BRL,
+                banca, ativo, direcao.upper(), ordens_no_sinal + 1, tipo_entrada, stake_brl, STOP_WIN_BRL,
             )
             resultado, lucro = aguardar_resultado_confirmado(order_id)
             if not registrar_resultado_ordem(order_id, resultado, lucro):
                 return
             log.info(
                 "RESULTADO %s | banca=%s | ativo=%s | order_id=%s | ordem=%s | lucro_conta=%.2f | conta=PRACTICE",
-                resultado.upper(), banca, ativo, order_id, indice_ordem + 1, lucro,
+                resultado.upper(), banca, ativo, order_id, ordens_no_sinal + 1, lucro,
             )
 
             with estado_lock:
@@ -2678,7 +2682,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
             if resultado_centavos > alvo_centavos:
                 log.info(
                     "META DO SINAL ATINGIDA | banca=%s | resultado_liquido_conta=%.2f | alvo_conta=%.2f | alvo_brl=%.2f | ordens=%s",
-                    banca, resultado_centavos / 100, alvo_centavos / 100, STOP_WIN_BRL, indice_ordem + 1,
+                    banca, resultado_centavos / 100, alvo_centavos / 100, STOP_WIN_BRL, ordens_no_sinal + 1,
                 )
                 telegram(
                     f"🏁 META DO SINAL | {banca} {direcao.upper()}\n"
@@ -2691,10 +2695,10 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
             if resultado == "loss":
                 perda_anterior_brl = abs(converter_conta_para_brl(lucro, api))
                 log.info(
-                    "RECUPERACAO PROGRAMADA | banca=%s | perda_brl=%.2f | proxima_entrada_brl=%.2f | metodo=20%%_minimo_R$2",
-                    banca, perda_anterior_brl, max(ENTRADA_MINIMA, round(perda_anterior_brl * RECUPERACAO_PERCENTUAL, 2)),
+                    "RECUPERACAO PROGRAMADA | banca=%s | perda_brl=%.2f | proxima_entrada_brl=%.2f | metodo=20%%_minimo_R$2 | degrau_sequencia_preservado=%s",
+                    banca, perda_anterior_brl, max(ENTRADA_MINIMA, round(perda_anterior_brl * RECUPERACAO_PERCENTUAL, 2)), indice_sequencia + 1,
                 )
-            indice_ordem += 1
+            ordens_no_sinal += 1
             time.sleep(1)
 
         with estado_lock:
@@ -2703,7 +2707,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
         finalizar_operacao_global(banca)
         log.info(
             "SINAL CONCLUÍDO | banca=%s | ativo=%s | direcao=%s | resultado_liquido_conta=%.2f | ordens=%s | conta=PRACTICE",
-            banca, ativo, direcao.upper(), resultado_final, indice_ordem + 1,
+            banca, ativo, direcao.upper(), resultado_final, ordens_no_sinal + 1,
         )
     finally:
         finalizar_operacao_global(banca)

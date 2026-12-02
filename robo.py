@@ -18,7 +18,7 @@ from iq_option_client import IQOptionClient
 # VERSÃO
 # ============================================================
 
-VERSAO = "BASKARAIDO-IQ-PRACTICE-1BANCA-START0-RECOVERY-ONLY-NEGATIVE-BALANCE-PCT100-LOSS2-WIN1-MINBRL2-X3-M1-PRESTOP-33PCT-SALDO-ATUAL"
+VERSAO = "BASKARAIDO-IQ-PRACTICE-1BANCA-START0-RECOVERY-ONLY-NEGATIVE-BALANCE-PCT100-LOSS3-WIN1-MINBRL2-X2-M1-PRESTOP-33PCT-SALDO-ATUAL"
 
 app = Flask(__name__)
 
@@ -176,10 +176,10 @@ TEMPO_BLOQUEIO = env_int(
 
 ENTRADA_MINIMA = 2.00
 
-MULTIPLICADOR_GALE = 3.0
-MULTIPLICADORES_POR_GALES = {nivel: 3.0 for nivel in range(6)}
+MULTIPLICADOR_GALE = 2.0
+MULTIPLICADORES_POR_GALES = {nivel: 2.0 for nivel in range(6)}
 
-# Progressão: começa em 0; win -1 (mínimo 0), loss +2, sem teto fixo; sem reset por contagem.
+# Progressão: começa em 0; win -1 (mínimo 0), loss +3, sem teto fixo; sem reset por contagem.
 GALES_INICIAIS = 0
 GALES_MINIMOS = 0
 GALES_POR_CICLO = GALES_INICIAIS
@@ -620,7 +620,7 @@ def conectar():
             f"⏱ {' · '.join(f'M{tf}' for tf in sorted(TIMEFRAMES))} | Opções digitais CALL/PUT\n"
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
             "🛡 Pré-stop loss: 1/3 do saldo PRACTICE atual, recalculado a cada entrada\n"
-            f"📈 Gales: começa em {GALES_INICIAIS}, win -1, loss +2; multiplicador X{MULTIPLICADOR_GALE:g}\n"
+            f"📈 Gales: começa em {GALES_INICIAIS}, win -1, loss +3; multiplicador X{MULTIPLICADOR_GALE:g}\n"
             "♻️ Recuperação de 100% somente enquanto a banca estiver negativa\n"
             "🔄 Gales sem reinício automático por contagem de operações\n"
             f"🏁 Stop-win: R$ {STOP_WIN_BRL:.2f} por ciclo\n"
@@ -1926,7 +1926,7 @@ def registrar_loss(
 
 
 def atualizar_progressao_gale(banca, nivel, resultado):
-    """Win reduz um gale; loss adiciona dois, respeitando o mínimo configurado."""
+    """Win reduz um gale; loss adiciona três, respeitando o mínimo configurado."""
     del nivel
     resultado = str(resultado).lower()
     with estado_lock:
@@ -1934,7 +1934,7 @@ def atualizar_progressao_gale(banca, nivel, resultado):
         if resultado == "win":
             proximo = max(GALES_MINIMOS, atual - 1)
         elif resultado == "loss":
-            proximo = atual + 2
+            proximo = atual + 3
         else:
             proximo = atual
         dados = estado_frentes[banca]
@@ -2187,7 +2187,7 @@ def snapshot_gestao_global():
             "recuperacoes_em_curso": sorted(recuperacoes_em_curso),
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "começa em 0; win -1 (mínimo 0); loss +2; multiplicador x3; sem reinício por quantidade de operações.",
+            "regra_gales": "começa em 0; win -1 (mínimo 0); loss +3; multiplicador x2; sem reinício por quantidade de operações.",
             "recuperacao_percentual": RECUPERACAO_PERCENTUAL,
             "pre_stop_loss_brl": obter_limite_pre_stop_loss_brl(),
             "assertividade_global": taxa_global_janela_real(),
@@ -2227,7 +2227,7 @@ def snapshot_gestao_global():
             "envios_indeterminados_count": len(envios_indeterminados),
             "ordens_pendentes": len(ordens_pendentes),
             "ciclos": "ilimitados",
-            "regra_gales": f"Começa com 0; win reduz 1 gale (mínimo 0); loss adiciona 2; sem reinício por contagem de operações.",
+            "regra_gales": f"Começa com 0; win reduz 1 gale (mínimo 0); loss adiciona 3; sem reinício por contagem de operações.",
             "regra_recuperacao": "Recuperação de 100% somente quando o resultado líquido acumulado da banca estiver negativo; a próxima entrada soma a entrada-base e o déficit pendente.",
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
@@ -2633,7 +2633,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
         gales = int(contexto["gales"])
         log.info(
             "GESTAO | banca=%s | operação=%s | entrada_base=%s %.2f | gales_disponiveis=%s | "
-            "regra=win_menos1_loss_mais2_min0_sem_teto | multiplicador=x%.1f | recuperação=base_mais_perda_pendente | "
+            "regra=win_menos1_loss_mais3_min0_sem_teto | multiplicador=x%.1f | recuperação=base_mais_perda_pendente | "
             "pre_stop=1/3_saldo_atual | reset_gales=desativado_por_contagem | conta=PRACTICE",
             banca, contexto["numero"], getattr(api, "currency", "USD"),
             contexto["entrada"], gales, MULTIPLICADOR_GALE,
@@ -2664,7 +2664,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
             f"💵 Entrada-base: {getattr(api, 'currency', 'USD')} {contexto['entrada']:.2f}\n"
             f"♻️ Recuperação de 100% somente se a banca ficar negativa\n"
             "🛡 Pré-stop loss: 1/3 do saldo PRACTICE atual\n"
-            f"🔢 Gales disponíveis: {gales} | win -1, loss +2 | mínimo {GALES_MINIMOS}, sem teto fixo | x{MULTIPLICADOR_GALE:g}\n"
+            f"🔢 Gales disponíveis: {gales} | win -1, loss +3 | mínimo {GALES_MINIMOS}, sem teto fixo | x{MULTIPLICADOR_GALE:g}\n"
             "⏳ Sem venda antecipada: aguardar o vencimento para o payout do contrato.\n"
             "🧪 IQ Option PRACTICE"
         )
@@ -2708,7 +2708,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
                 f"🏦 {banca} | {ativo}\n"
                 f"⏱ M{timeframe_analise} / Digital M{expiracao}\n"
                 f"💵 Resultado líquido da operação: {getattr(api, 'currency', 'USD')} {liquido:.2f}\n"
-                f"🔢 Próximos gales: {estado} | win -1, loss +2; sem reset por contagem\n"
+                f"🔢 Próximos gales: {estado} | win -1, loss +3; sem reset por contagem\n"
                 f"📊 Total: {stats['wins']} WIN / {stats['losses']} LOSS\n"
                 f"💰 Saldo IQ Option PRACTICE: {texto_saldo()} {getattr(api, 'currency', '')}"
             )
@@ -3475,7 +3475,7 @@ log.info("ENTRADA = %.0f%% do saldo | mínimo R$ %.2f", ENTRADA_PERCENTUAL * 100
 
 log.info(
     "GERENCIAMENTO | %s banca(s) | entrada=%.0f%% do saldo (mínimo R$ %.2f) | recuperação=%.0f%% somente se banca negativa | "
-    "gales iniciais=%s, mínimo=%s, loss +2, win -1, sem teto fixo, multiplicador=x%.1f | "
+    "gales iniciais=%s, mínimo=%s, loss +3, win -1, sem teto fixo, multiplicador=x%.1f | "
     "sem reset dos gales por contagem | pré-stop=1/3 do saldo PRACTICE atual | stop-win BRL %.2f | TIMEFRAMES: %s",
     QTD_BANCAS, ENTRADA_PERCENTUAL * 100, ENTRADA_BASE_BRL, RECUPERACAO_PERCENTUAL * 100, GALES_INICIAIS, GALES_MINIMOS, MULTIPLICADOR_GALE, STOP_WIN_BRL,
     " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))

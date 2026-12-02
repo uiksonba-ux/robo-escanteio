@@ -18,7 +18,7 @@ from iq_option_client import IQOptionClient
 # VERSÃO
 # ============================================================
 
-VERSAO = "BASKARAIDO-IQ-PRACTICE-2BANKS-CALL-PUT-SHARED-ENTRY-LOSS-POOL-LOSS2-WIN1-X2"
+VERSAO = "BASKARAIDO-IQ-PRACTICE-2BANKS-CALL-PUT-SHARED-ENTRY-FIXED2GALES-X2"
 
 app = Flask(__name__)
 
@@ -177,13 +177,13 @@ TEMPO_BLOQUEIO = env_int(
 ENTRADA_MINIMA = 2.00
 
 MULTIPLICADOR_GALE = 2.0
-MULTIPLICADORES_POR_GALES = {nivel: 2.0 for nivel in range(6)}
+MULTIPLICADORES_POR_GALES = {nivel: 2.0 for nivel in range(3)}
 
-# Progressão: começa em 0; win -1 (mínimo 0), loss +2, sem teto fixo; sem reset por contagem.
-GALES_INICIAIS = 0
-GALES_MINIMOS = 0
-GALES_POR_CICLO = GALES_INICIAIS
-MAX_GALES = None
+# Gales fixos por banca: cada operação sempre tem 2 gales, sem mudar após win ou loss.
+GALES_INICIAIS = 2
+GALES_MINIMOS = 2
+GALES_POR_CICLO = 2
+MAX_GALES = 2
 
 RECUPERACAO_PERCENTUAL = 0.0  # A perda agora é compartilhada no próximo sinal pareado.
 PRE_STOP_LOSS_PERCENTUAL = Decimal("1") / Decimal("3")
@@ -638,7 +638,7 @@ def conectar():
             "🛡 Pré-stop loss: 1/3 do saldo PRACTICE atual, recalculado a cada entrada\n"
             "📈 Duas bancas no mesmo sinal: CALL e PUT em sentidos opostos\n"
             "💵 Entrada total compartilhada, dividida igualmente entre as bancas\n"
-            "📊 Gales individuais: cada loss adiciona 2; cada win reduz 1; multiplicador X2\n"
+            "📊 Gales fixos: 2 por operação, não mudam após win ou loss; multiplicador X2\n"
             "♻️ Losses compartilhados somam ao próximo total; duas vitórias retornam a R$ 4\n"
             f"🏁 Stop-win por banca: R$ {STOP_WIN_BRL:.2f}\n"
             "⏳ Aguardar o vencimento do contrato para liquidar"
@@ -1949,22 +1949,17 @@ def registrar_loss(
 
 
 def atualizar_progressao_gale(banca, nivel, resultado):
-    """Win reduz um gale; loss adiciona dois, respeitando o mínimo configurado."""
+    """Mantém exatamente 2 gales por banca, independentemente do resultado."""
     del nivel
     resultado = str(resultado).lower()
     with estado_lock:
         atual = int(estado_frentes[banca]["gale_progression_level"])
-        if resultado == "win":
-            proximo = max(GALES_MINIMOS, atual - 1)
-        elif resultado == "loss":
-            proximo = atual + 2
-        else:
-            proximo = atual
+        proximo = 2
         dados = estado_frentes[banca]
         dados["gale_progression_level"] = proximo
         dados["gale_atual"] = proximo
         dados["gales_reativos"] = proximo
-    log.info("GALES AJUSTADOS | banca=%s | resultado=%s | antes=%s | proxima_operacao=%s",
+    log.info("GALES FIXOS | banca=%s | resultado=%s | antes=%s | proxima_operacao=%s",
              banca, resultado.upper(), atual, proximo)
     return proximo
 
@@ -2212,7 +2207,7 @@ def snapshot_gestao_global():
             "recuperacoes_em_curso": sorted(recuperacoes_em_curso),
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "começa em 0; win -1 (mínimo 0); loss +2; multiplicador x2; sem reinício por quantidade de operações.",
+            "regra_gales": "2 gales fixos por banca em toda operação; win e loss não alteram a quantidade; multiplicador x2.",
             "recuperacao_percentual": RECUPERACAO_PERCENTUAL,
             "pre_stop_loss_brl": obter_limite_pre_stop_loss_brl(),
             "assertividade_global": taxa_global_janela_real(),
@@ -2252,7 +2247,7 @@ def snapshot_gestao_global():
             "envios_indeterminados_count": len(envios_indeterminados),
             "ordens_pendentes": len(ordens_pendentes),
             "ciclos": "ilimitados",
-            "regra_gales": f"Começa com 0; win reduz 1 gale (mínimo 0); loss adiciona 2; sem reinício por contagem de operações.",
+            "regra_gales": "Sempre 2 gales por banca; win e loss não alteram a quantidade.",
             "regra_recuperacao": "Perdas das bancas são compartilhadas no par; o próximo total soma a perda do par e é dividido igualmente. Duas vitórias no par retornam a entrada total para R$ 4,00.",
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
@@ -2651,7 +2646,7 @@ def finalizar_operacao_global(banca):
             f"Lucro líquido do ciclo: {getattr(api, 'currency', 'USD')} "
             f"{stop_win_evento['lucro_ciclo']:.2f} "
             f"(alvo equivalente a R$ {STOP_WIN_BRL:.2f}).\n"
-            "Ciclo reiniciado: recuperação zerada e gales voltaram a 0. "
+            "Ciclo reiniciado: recuperação zerada e os gales continuam fixos em 2. "
             "Histórico global preservado. IQ Option PRACTICE"
         )
     return resultado_gestao
@@ -2709,7 +2704,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
         gales = int(contexto["gales"])
         log.info(
             "GESTAO | banca=%s | operação=%s | entrada_base=%s %.2f | gales_disponiveis=%s | "
-            "regra=win_menos1_loss_mais2_min0_sem_teto | multiplicador=x%.1f | entrada_par_dividida | "
+            "regra=dois_gales_fixos_independente_do_resultado | multiplicador=x%.1f | entrada_par_dividida | "
             "pre_stop=1/3_saldo_atual | reset_gales=desativado_por_contagem | conta=PRACTICE",
             banca, contexto["numero"], getattr(api, "currency", "USD"),
             contexto["entrada"], gales, MULTIPLICADOR_GALE,
@@ -2741,7 +2736,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
             f"(dupla total R$ {contexto['entrada_compartilhada_total_brl']:.2f})\n"
             "🔄 Perdas compartilhadas no próximo sinal pareado\n"
             "🛡 Pré-stop loss: 1/3 do saldo PRACTICE atual\n"
-            f"🔢 Gales disponíveis: {gales} | win -1, loss +2 | mínimo {GALES_MINIMOS}, sem teto fixo | x{MULTIPLICADOR_GALE:g}\n"
+            f"🔢 Gales fixos: {gales} por operação | win/loss não alteram | x{MULTIPLICADOR_GALE:g}\n"
             "⏳ Sem venda antecipada: aguardar o vencimento para o payout do contrato.\n"
             "🧪 IQ Option PRACTICE"
         )
@@ -2788,7 +2783,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
                 f"🏦 {banca} | {ativo}\n"
                 f"⏱ M{timeframe_analise} / Digital M{expiracao}\n"
                 f"💵 Resultado líquido da operação: {getattr(api, 'currency', 'USD')} {liquido:.2f}\n"
-                f"🔢 Próximos gales: {estado} | win -1, loss +2; sem reset por contagem\n"
+                f"🔢 Próximos gales fixos: {estado} | win/loss não alteram\n"
                 f"📊 Total: {stats['wins']} WIN / {stats['losses']} LOSS\n"
                 f"💰 Saldo IQ Option PRACTICE: {texto_saldo()} {getattr(api, 'currency', '')}"
             )
@@ -3581,10 +3576,10 @@ log.info("ENTRADA COMPARTILHADA = total R$ %.2f | R$ %.2f por banca", entrada_co
 log.info(
     "GERENCIAMENTO | %s bancas CALL/PUT | entrada compartilhada total R$ %.2f (R$ %.2f por banca) | "
     "loss do par soma ao próximo total; duas wins retornam a R$ %.2f | "
-    "gales individuais: loss +2, win -1, mínimo %s, sem teto, multiplicador=x%.1f | "
+    "gales fixos: 2 por operação, independentes de win/loss, multiplicador=x%.1f | "
     "sem reset por contagem | pré-stop=1/3 do saldo PRACTICE atual | stop-win por banca R$ %.2f | TIMEFRAMES: %s",
     QTD_BANCAS, entrada_compartilhada_total_brl, entrada_compartilhada_total_brl / len(BANCAS),
-    ENTRADA_COMPARTILHADA_INICIAL_BRL, GALES_MINIMOS, MULTIPLICADOR_GALE, STOP_WIN_BRL,
+    ENTRADA_COMPARTILHADA_INICIAL_BRL, MULTIPLICADOR_GALE, STOP_WIN_BRL,
     " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))
 )
 

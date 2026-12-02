@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 
 import requests
 from iqoptionapi.stable_api import IQ_Option
+import iqoptionapi.constants as OP_code
 
 log = logging.getLogger("baskaraido-iq")
 
@@ -43,6 +44,8 @@ class IQOptionClient:
         normalized = str(symbol or "").upper()
         if normalized.endswith("-OTC"):
             normalized = normalized[:-4]
+        elif normalized.endswith("-OP"):
+            normalized = normalized[:-3]
         return (
             len(normalized) == 6
             and normalized[:3] in _FIAT_CODES
@@ -347,12 +350,11 @@ class IQOptionClient:
         raise IQOptionError("UsdBrlRateUnavailable")
 
     def get_active_symbols(self, refresh=False):
-        """Return currency-pair candidates; payout is checked before any order.
+        """Return currency-pair candidates from the current IQ Option catalog.
 
-        The community SDK's get_all_open_time() waits 30 seconds for the
-        digital-underlying feed and can time out indefinitely when that feed
-        is unavailable. Its active-name map is local and non-blocking; live
-        digital availability is enforced separately by get_digital_payout().
+        The bundled ACTIVES dictionary is static and may contain stale names or
+        IDs. Read the live binary/turbo catalog, which carries current names
+        (including the current -op suffix) and IDs used to build digital orders.
         """
         now = time.monotonic()
         if not refresh and self._symbols_cache and now - self._symbols_cache_at < 300:
@@ -361,15 +363,38 @@ class IQOptionClient:
             if not self.check_connect():
                 raise IQOptionError("Disconnected")
             try:
-                active_map = self.api.get_all_ACTIVES_OPCODE()
+                init_info = self.api.get_all_init_v2()
             except Exception:
                 raise IQOptionError("DigitalCatalogUnavailable") from None
-        if not isinstance(active_map, dict):
-            raise IQOptionError("DigitalCatalogUnavailable")
-        symbols = {}
-        for symbol in active_map:
-            if isinstance(symbol, str) and self._is_currency_pair(symbol):
-                symbols[symbol.upper()] = {"market": "digital", "candidate": True}
+            result = init_info.get("result") if isinstance(init_info, dict) else None
+            if not isinstance(result, dict):
+                raise IQOptionError("DigitalCatalogUnavailable")
+
+            symbols = {}
+            for market in ("binary", "turbo"):
+                market_data = result.get(market)
+                actives = market_data.get("actives") if isinstance(market_data, dict) else None
+                if not isinstance(actives, dict):
+                    continue
+                for raw_id, active in actives.items():
+                    if not isinstance(active, dict):
+                        continue
+                    if active.get("enabled") is False or active.get("is_suspended") is True:
+                        continue
+                    raw_name = active.get("name")
+                    if not isinstance(raw_name, str):
+                        continue
+                    symbol = raw_name.split(".", 1)[-1].strip().upper()
+                    if not self._is_currency_pair(symbol):
+                        continue
+                    try:
+                        active_id = int(raw_id)
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+                    if active_id <= 0:
+                        continue
+                    OP_code.ACTIVES[symbol] = active_id
+                    symbols[symbol] = {"market": "digital", "candidate": True}
         if not symbols:
             raise IQOptionError("DigitalCatalogUnavailable")
         self._symbols_cache = symbols

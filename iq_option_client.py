@@ -363,7 +363,7 @@ class IQOptionClient:
             if not self.check_connect():
                 raise IQOptionError("Disconnected")
             try:
-                init_info = self.api.get_all_init_v2()
+                init_info = self.api.get_all_init()
             except Exception:
                 raise IQOptionError("DigitalCatalogUnavailable") from None
             result = init_info.get("result") if isinstance(init_info, dict) else None

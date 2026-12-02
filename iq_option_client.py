@@ -60,6 +60,7 @@ class IQOptionClient:
         self._connected = False
         self._lock = threading.RLock()
         self._trade_lock = threading.Lock()
+        self._statement_lock = threading.Lock()
         self._symbols_cache = {}
         self._symbols_cache_at = 0.0
         self._payout_subscriptions = {}
@@ -190,6 +191,110 @@ class IQOptionClient:
                     break
             portfolio.append({"expiry_time": expiry} if expiry is not None else {})
         return portfolio
+
+    def get_statement(self, since):
+        """Return digital purchases in the normalized shape used for safe reconciliation."""
+        try:
+            inicio = max(0, int(float(since)))
+        except (TypeError, ValueError, OverflowError):
+            raise IQOptionError("InvalidStatementStart") from None
+
+        with self._statement_lock:
+            with self._lock:
+                if not self.check_connect() or self.api is None:
+                    raise IQOptionError("Disconnected")
+                broker = self.api
+                history_api = getattr(broker, "api", None)
+                request = getattr(history_api, "get_position_history_v2", None)
+                if not callable(request):
+                    raise IQOptionError("StatementUnavailable")
+                try:
+                    history_api.position_history_v2 = None
+                    request("digital-option", 100, 0, inicio, 0)
+                except Exception as exc:
+                    raise IQOptionError(type(exc).__name__) from None
+
+            # The SDK's convenience method waits without a deadline. Read its
+            # asynchronous response directly so a stalled history request cannot
+            # hold the broker session lock indefinitely.
+            deadline = time.monotonic() + 4.0
+            response = None
+            while time.monotonic() < deadline:
+                if self.api is not broker:
+                    raise IQOptionError("ConnectionChanged")
+                response = getattr(history_api, "position_history_v2", None)
+                if response is not None:
+                    break
+                time.sleep(0.05)
+            if not isinstance(response, dict) or response.get("status") != 2000:
+                raise IQOptionError("StatementUnavailable")
+
+        message = response.get("msg")
+        positions = message.get("positions") if isinstance(message, dict) else None
+        if not isinstance(positions, list):
+            raise IQOptionError("StatementUnavailable")
+
+        purchases = []
+        for position in positions:
+            if not isinstance(position, dict):
+                continue
+            event = position.get("raw_event")
+            if not isinstance(event, dict):
+                continue
+            symbol = str(
+                event.get("instrument_underlying")
+                or position.get("instrument_underlying")
+                or ""
+            ).strip().upper()
+            direction = str(
+                event.get("instrument_dir")
+                or event.get("direction")
+                or position.get("direction")
+                or ""
+            ).strip().upper()
+            if not symbol or direction not in ("CALL", "PUT"):
+                continue
+            try:
+                instante = float(
+                    position.get("open_time")
+                    or event.get("open_time_millisecond")
+                    or event.get("open_time")
+                )
+                if instante > 10_000_000_000:
+                    instante /= 1000
+                amount_raw = event.get("buy_amount")
+                if amount_raw is None:
+                    amount_raw = position.get("invest")
+                amount = abs(float(amount_raw))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if (not math.isfinite(instante) or not math.isfinite(amount)
+                    or amount <= 0 or instante < inicio - 5):
+                continue
+
+            order_ids = event.get("order_ids") or position.get("order_ids")
+            if isinstance(order_ids, (str, int)) and not isinstance(order_ids, bool):
+                order_ids = [order_ids]
+            if not isinstance(order_ids, list):
+                continue
+            for order_id in order_ids:
+                if isinstance(order_id, bool):
+                    continue
+                try:
+                    normalized_id = int(order_id)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if normalized_id <= 0:
+                    continue
+                purchases.append({
+                    "action_type": "buy",
+                    "app_id": "",
+                    "transaction_time": instante,
+                    "amount": amount,
+                    "shortcode": f"{direction}_{symbol}_{normalized_id}",
+                    "contract_id": normalized_id,
+                })
+        return purchases
 
     @staticmethod
     def _read_usd_to_brl():

@@ -18,7 +18,7 @@ from iq_option_client import IQOptionClient
 # VERSÃO
 # ============================================================
 
-VERSAO = "BASKARAIDO-IQ-PRACTICE-1BANCA-START0-RECOVERY-ONLY-NEGATIVE-BALANCE-PCT100-LOSS2-WIN1-MINBRL2-X2-M1-PRESTOP-33PCT-SALDO-ATUAL"
+VERSAO = "BASKARAIDO-IQ-PRACTICE-1BANCA-START0-RECOVERY-ONLY-NEGATIVE-BALANCE-PCT100-LOSS2-WIN1-MINBRL2-X3-M1-PRESTOP-33PCT-SALDO-ATUAL"
 
 app = Flask(__name__)
 
@@ -176,8 +176,8 @@ TEMPO_BLOQUEIO = env_int(
 
 ENTRADA_MINIMA = 2.00
 
-MULTIPLICADOR_GALE = 2.0
-MULTIPLICADORES_POR_GALES = {nivel: 2.0 for nivel in range(6)}
+MULTIPLICADOR_GALE = 3.0
+MULTIPLICADORES_POR_GALES = {nivel: 3.0 for nivel in range(6)}
 
 # Progressão: começa em 0; win -1 (mínimo 0), loss +2, sem teto fixo; sem reset por contagem.
 GALES_INICIAIS = 0
@@ -2187,7 +2187,7 @@ def snapshot_gestao_global():
             "recuperacoes_em_curso": sorted(recuperacoes_em_curso),
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "começa em 0; win -1 (mínimo 0); loss +2; multiplicador x2; sem reinício por quantidade de operações.",
+            "regra_gales": "começa em 0; win -1 (mínimo 0); loss +2; multiplicador x3; sem reinício por quantidade de operações.",
             "recuperacao_percentual": RECUPERACAO_PERCENTUAL,
             "pre_stop_loss_brl": obter_limite_pre_stop_loss_brl(),
             "assertividade_global": taxa_global_janela_real(),

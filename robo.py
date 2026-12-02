@@ -2339,6 +2339,7 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
                     "base": base_para_entrada,
                     "entrada": base_para_entrada,
                     "entrada_brl": entrada_brl,
+                    "entrada_compartilhada_total_brl": entrada_total_brl,
                     "prejuizo_alocado": prejuizo_aplicado,
                     "meta_lucro_contrato": 0.0,
                     "payout_recuperacao": None,
@@ -2708,7 +2709,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
         gales = int(contexto["gales"])
         log.info(
             "GESTAO | banca=%s | operação=%s | entrada_base=%s %.2f | gales_disponiveis=%s | "
-            "regra=win_menos1_loss_mais2_min0_sem_teto | multiplicador=x%.1f | recuperação=base_mais_perda_pendente | "
+            "regra=win_menos1_loss_mais2_min0_sem_teto | multiplicador=x%.1f | entrada_par_dividida | "
             "pre_stop=1/3_saldo_atual | reset_gales=desativado_por_contagem | conta=PRACTICE",
             banca, contexto["numero"], getattr(api, "currency", "USD"),
             contexto["entrada"], gales, MULTIPLICADOR_GALE,
@@ -2736,8 +2737,9 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
             f"🏦 {banca}\n💱 {ativo}\n🎯 {direcao.upper()}\n"
             f"📈 Análise M{timeframe_analise} / Digital M{expiracao}\n"
             f"🔥 Score: {score}/100\n"
-            f"💵 Entrada-base: {getattr(api, 'currency', 'USD')} {contexto['entrada']:.2f}\n"
-            f"♻️ Recuperação de 100% somente se a banca ficar negativa\n"
+            f"💵 Entrada da banca: {getattr(api, 'currency', 'USD')} {contexto['entrada']:.2f} "
+            f"(dupla total R$ {contexto['entrada_compartilhada_total_brl']:.2f})\n"
+            "🔄 Perdas compartilhadas no próximo sinal pareado\n"
             "🛡 Pré-stop loss: 1/3 do saldo PRACTICE atual\n"
             f"🔢 Gales disponíveis: {gales} | win -1, loss +2 | mínimo {GALES_MINIMOS}, sem teto fixo | x{MULTIPLICADOR_GALE:g}\n"
             "⏳ Sem venda antecipada: aguardar o vencimento para o payout do contrato.\n"

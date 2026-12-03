@@ -18,7 +18,7 @@ from iq_option_client import IQOptionClient
 # VERSÃO
 # ============================================================
 
-VERSAO = "BASKARAIDO-IQ-PRACTICE-2BANKS-CALL-PUT-SHARED-ENTRY-FIXED2GALES-X2"
+VERSAO = "BASKARAIDO-IQ-PRACTICE-2BANKS-CALL-PUT-SHARED-ENTRY-1PCT-MIN2-FIXED2GALES-X2"
 
 app = Flask(__name__)
 
@@ -194,11 +194,12 @@ QTD_BANCAS = 2
 
 # Estatística por banca em janelas de 100 operações; os gales não reiniciam por contagem de operações.
 
-# Entrada compartilhada por sinal: total inicial de R$ 4,00, dividido igualmente entre CALL e PUT.
-ENTRADA_BASE_BRL = 4.00
-ENTRADA_COMPARTILHADA_INICIAL_BRL = 4.00
-ENTRADA_PERCENTUAL = 0.0
+# Entrada por banca: 1% do saldo PRACTICE, com mínimo de R$ 2,00; o par duplica esse valor.
+ENTRADA_BASE_BRL = 2.00
+ENTRADA_COMPARTILHADA_INICIAL_BRL = 4.00  # fallback até a primeira leitura do saldo
+ENTRADA_PERCENTUAL = 0.01
 entrada_compartilhada_total_brl = ENTRADA_COMPARTILHADA_INICIAL_BRL
+entrada_compartilhada_inicializada = False
 pares_compartilhados = {}
 META_LUCRO_BRL = 0.00
 META_LUCRO_OPERACAO_BRL = 0.00
@@ -259,11 +260,25 @@ def converter_conta_para_brl(valor_conta, cliente=None):
     ))
 
 
+def obter_entrada_base_brl(saldo=None, cliente=None):
+    """Calcula 1% do saldo PRACTICE em BRL, respeitando o mínimo por banca."""
+    if saldo is None:
+        saldo = ultimo_saldo_demo
+    if saldo is None:
+        return ENTRADA_BASE_BRL
+    saldo_brl = converter_conta_para_brl(float(saldo), cliente)
+    return round(max(ENTRADA_BASE_BRL, saldo_brl * ENTRADA_PERCENTUAL), 2)
+
+
+def obter_entrada_compartilhada_base_brl(saldo=None, cliente=None):
+    """Retorna a base total do par CALL/PUT em BRL."""
+    return round(obter_entrada_base_brl(saldo, cliente) * len(BANCAS), 2)
+
+
 def obter_entrada_base(saldo=None):
-    """Retorna metade da entrada compartilhada atual, em moeda da conta."""
-    del saldo
+    """Retorna a entrada atual por banca, convertida para a moeda da conta."""
     metade_brl = float(entrada_compartilhada_total_brl) / len(BANCAS)
-    return max(ENTRADA_MINIMA, converter_brl_para_conta(metade_brl, api or _cliente_conectando))
+    return converter_brl_para_conta(metade_brl, api or _cliente_conectando)
 
 # ============================================================
 # TIMEFRAMES
@@ -555,6 +570,7 @@ def _saldo_practice_sincrono(cliente, exigir_atual=True):
 
 def conectar():
     global api, ultimo_saldo_demo, saldo_inicial_demo, _cliente_conectando, ATIVOS
+    global entrada_compartilhada_total_brl, entrada_compartilhada_inicializada
     if not IQ_EMAIL or not IQ_PASSWORD:
         log.error("IQ_EMAIL ou IQ_PASSWORD ausente.")
         return False
@@ -619,6 +635,13 @@ def conectar():
             if saldo_inicial_demo is None:
                 saldo_inicial_demo = saldo
 
+        if not entrada_compartilhada_inicializada:
+            entrada_compartilhada_total_brl = obter_entrada_compartilhada_base_brl(saldo, nova)
+            entrada_compartilhada_inicializada = True
+            log.info(
+                "ENTRADA BASE CALCULADA | saldo=%.2f %s | percentual=1%% | minimo=R$ %.2f por banca | total_par=R$ %.2f",
+                saldo, nova.currency, ENTRADA_BASE_BRL, entrada_compartilhada_total_brl,
+            )
         entrada = obter_entrada_base(saldo)
         moeda = nova.currency
         with estado_lock:
@@ -639,7 +662,7 @@ def conectar():
             "📈 Duas bancas no mesmo sinal: CALL e PUT em sentidos opostos\n"
             "💵 Entrada total compartilhada, dividida igualmente entre as bancas\n"
             "📊 Gales fixos: 2 por operação, não mudam após win ou loss; multiplicador X2\n"
-            "♻️ Losses compartilhados somam ao próximo total; duas vitórias retornam a R$ 4\n"
+            "♻️ Losses compartilhados somam ao próximo total; duas vitórias recalculam a base (1% do saldo, mínimo R$ 2 por banca)\n"
             f"🏁 Stop-win por banca: R$ {STOP_WIN_BRL:.2f}\n"
             "⏳ Aguardar o vencimento do contrato para liquidar"
         )
@@ -2248,7 +2271,7 @@ def snapshot_gestao_global():
             "ordens_pendentes": len(ordens_pendentes),
             "ciclos": "ilimitados",
             "regra_gales": "Sempre 2 gales por banca; win e loss não alteram a quantidade.",
-            "regra_recuperacao": "Perdas das bancas são compartilhadas no par; o próximo total soma a perda do par e é dividido igualmente. Duas vitórias no par retornam a entrada total para R$ 4,00.",
+            "regra_recuperacao": "Base de cada banca = 1% do saldo PRACTICE, mínimo R$ 2. Perdas do par são somadas ao próximo total e divididas igualmente; duas vitórias recalculam a base."
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
         }
@@ -2521,8 +2544,8 @@ def registrar_resultado_entrada_compartilhada(pair_id, banca, resultado_centavos
         resultados = [pair["resultados"][nome] for nome in BANCAS]
         base_total = float(pair["entrada_total_brl"])
         if all(resultado is not None and resultado > 0 for resultado in resultados):
-            proxima_entrada_total = ENTRADA_COMPARTILHADA_INICIAL_BRL
-            motivo = "duas_vitorias_retorna_base"
+            proxima_entrada_total = obter_entrada_compartilhada_base_brl()
+            motivo = "duas_vitorias_recalcula_1pct_minimo2"
         else:
             perdas_brl = 0.0
             for resultado in resultados:
@@ -2536,7 +2559,7 @@ def registrar_resultado_entrada_compartilhada(pair_id, banca, resultado_centavos
             proxima_entrada_total = base_total + perdas_brl if perdas_brl > 0 else base_total
             motivo = "perda_somada_e_dividida" if perdas_brl > 0 else "sem_perda_nova"
         entrada_compartilhada_total_brl = round(
-            max(ENTRADA_COMPARTILHADA_INICIAL_BRL, proxima_entrada_total), 2
+            max(obter_entrada_compartilhada_base_brl(), proxima_entrada_total), 2
         )
         log.info(
             "ENTRADA COMPARTILHADA ATUALIZADA | sinal=%s | resultados=%s | "
@@ -3571,15 +3594,15 @@ log.info(
     EXECUTAR_ORDENS
 )
 
-log.info("ENTRADA COMPARTILHADA = total R$ %.2f | R$ %.2f por banca", entrada_compartilhada_total_brl, entrada_compartilhada_total_brl / len(BANCAS))
+log.info("ENTRADA COMPARTILHADA = total R$ %.2f | R$ %.2f por banca | base: 1%% do saldo, mínimo R$ %.2f por banca", entrada_compartilhada_total_brl, entrada_compartilhada_total_brl / len(BANCAS), ENTRADA_BASE_BRL)
 
 log.info(
     "GERENCIAMENTO | %s bancas CALL/PUT | entrada compartilhada total R$ %.2f (R$ %.2f por banca) | "
-    "loss do par soma ao próximo total; duas wins retornam a R$ %.2f | "
+    "base por banca=1%% do saldo (mínimo R$ %.2f); loss do par soma ao próximo total | "
     "gales fixos: 2 por operação, independentes de win/loss, multiplicador=x%.1f | "
     "sem reset por contagem | pré-stop=1/3 do saldo PRACTICE atual | stop-win por banca R$ %.2f | TIMEFRAMES: %s",
     QTD_BANCAS, entrada_compartilhada_total_brl, entrada_compartilhada_total_brl / len(BANCAS),
-    ENTRADA_COMPARTILHADA_INICIAL_BRL, MULTIPLICADOR_GALE, STOP_WIN_BRL,
+    ENTRADA_BASE_BRL, MULTIPLICADOR_GALE, STOP_WIN_BRL,
     " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))
 )
 

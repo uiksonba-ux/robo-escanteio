@@ -18,7 +18,7 @@ from iq_option_client import IQOptionClient
 # VERSÃO
 # ============================================================
 
-VERSAO = "BASKARAIDO-IQ-PRACTICE-2BANKS-CALL-PUT-2PERBANK-FIXED5GALES-X3-PAIR-STOPWIN10-NO-RECOVERY"
+VERSAO = "BASKARAIDO-IQ-PRACTICE-2BANKS-CALL-PUT-2PERBANK-DOUBLE-X2-UNTIL-WIN-NO-STOPLOSS-PAIR-STOPWIN10"
 
 app = Flask(__name__)
 
@@ -176,17 +176,19 @@ TEMPO_BLOQUEIO = env_int(
 
 ENTRADA_MINIMA = 2.00
 
-MULTIPLICADOR_GALE = 3.0
-MULTIPLICADORES_POR_GALES = {nivel: 3.0 for nivel in range(6)}
+MULTIPLICADOR_GALE = 2.0
+MULTIPLICADORES_POR_GALES = {nivel: 2.0 for nivel in range(100)}
 
-# Gales fixos por banca: cada sequência tem 5 gales, sem alterar após win/loss.
-GALES_INICIAIS = 5
-GALES_MINIMOS = 5
-GALES_POR_CICLO = 5
-MAX_GALES = 5
+# A sequência de recuperação não tem teto de gales; só avança após loss.
+RECUPERACAO_ATE_WIN = True
+GALES_INICIAIS = 0
+GALES_MINIMOS = 0
+GALES_POR_CICLO = 0
+MAX_GALES = None
 
-RECUPERACAO_PERCENTUAL = 0.0  # Sem recuperação.
-PRE_STOP_LOSS_PERCENTUAL = Decimal("1") / Decimal("3")
+# Sem recuperação adicional por valor e sem pré-stop loss; a recuperação usa a dobra x2.
+RECUPERACAO_PERCENTUAL = 0.0
+PRE_STOP_LOSS_PERCENTUAL = Decimal("0")
 # Expired portfolio rows are ignored after a settlement grace period.
 PORTFOLIO_EXPIRY_GRACE_SECONDS = 300
 
@@ -1970,7 +1972,7 @@ def registrar_loss(
 
 
 def atualizar_progressao_gale(banca, nivel, resultado):
-    """Mantém exatamente 5 gales fixos por banca após win ou loss."""
+    """Após encerrar um ciclo, a próxima sequência volta à entrada base."""
     del nivel
     resultado = str(resultado).lower()
     with estado_lock:
@@ -1980,8 +1982,8 @@ def atualizar_progressao_gale(banca, nivel, resultado):
         dados["gale_progression_level"] = proximo
         dados["gale_atual"] = proximo
         dados["gales_reativos"] = proximo
-    log.info("GALES FIXOS | banca=%s | resultado=%s | antes=%s | proxima_operacao=%s",
-             banca, resultado.upper(), atual, proximo)
+    log.info("RECUPERACAO X2 | banca=%s | resultado=%s | gale_atual=%s | proxima_sequencia=R$ %.2f",
+             banca, resultado.upper(), atual, ENTRADA_BASE_BRL)
     return proximo
 
 def multiplicador_por_gales(quantidade_gales):
@@ -2235,7 +2237,9 @@ def snapshot_gestao_global():
             "recuperacoes_em_curso": sorted(recuperacoes_em_curso),
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "5 gales fixos por banca em toda operação; win e loss não alteram a quantidade; multiplicador x3.",
+            "regra_gales": "Após cada loss, dobra a entrada da banca (x2) até win; gales ilimitados; volta a R$ 2 após win.",
+            "gales_sem_limite": True,
+            "recuperacao_por_dobra": True,
             "recuperacao_percentual": RECUPERACAO_PERCENTUAL,
             "pre_stop_loss_brl": obter_limite_pre_stop_loss_brl(),
             "assertividade_global": taxa_global_janela_real(),
@@ -2265,8 +2269,7 @@ def snapshot_gestao_global():
             "pre_stop_loss_conta": obter_limite_pre_stop_loss_conta(),
             "pre_stop_loss_percentual": float(PRE_STOP_LOSS_PERCENTUAL * 100),
             "regra_pre_stop_loss": (
-                "Ativo: bloqueia/reinicia quando a perda acumulada, incluindo a próxima entrada, "
-                "alcança 1/3 do saldo PRACTICE atual."
+                "Desativado: não há pré-stop loss configurado."
             ),
             "multiplicadores_por_gales": {str(nivel): valor for nivel, valor in MULTIPLICADORES_POR_GALES.items()},
             "recuperacao_percentual": RECUPERACAO_PERCENTUAL,
@@ -2308,7 +2311,7 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
             if (nivel == 0 and contexto is not None) or (nivel > 0 and contexto is None):
                 log.warning("SINAL BLOQUEADO | banca=%s | ativo=%s | motivo=operacao_incompativel", banca, ativo)
                 return False, "operacao_incompativel", contexto
-            if nivel > 0 and (nivel != contexto["ultimo_nivel_local"] + 1 or nivel > contexto["gales"]):
+            if nivel > 0 and nivel != contexto["ultimo_nivel_local"] + 1:
                 log.warning("SINAL BLOQUEADO | banca=%s | ativo=%s | motivo=nivel_invalido | nivel=%s", banca, ativo, nivel)
                 return False, "nivel_invalido", contexto
 
@@ -2357,7 +2360,7 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
                 contexto = {
                     "posicao": 0,
                     "numero": estado_frentes[banca]["ciclo_gestao"] + 1,
-                    "gales": int(estado_frentes[banca]["gale_progression_level"]),
+                    "gales": None,
                     "assertividade_banca": assertividade_atual,
                     "base": base_para_entrada,
                     "entrada": base_para_entrada,
@@ -2399,8 +2402,8 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
                 )
                 if nivel == 0:
                     log.info(
-                        "ENTRADA BASE | banca=%s | stake_conta=%.2f | moeda=%s | gales_disponiveis=%s",
-                        banca, valor, getattr(api, "currency", "BRL"), contexto["gales"],
+                        "ENTRADA BASE | banca=%s | stake_conta=%.2f | moeda=%s | recuperacao=dobro_x2_ate_win",
+                        banca, valor, getattr(api, "currency", "BRL"),
                     )
                 else:
                     log.info(
@@ -2458,8 +2461,9 @@ def confirmar_ordem_gerida(banca, ativo, nivel, valor, order_id, contexto):
         ordens_pendentes[order_id] = {"banca": banca, "valor": valor,
                                       "nivel": contexto["ultimo_nivel"]}
         estado_frentes[banca].update(order_id=order_id, entrada_atual=contexto["entrada"],
-                                     gale_atual=contexto["posicao"],
-                                     gales_reativos=contexto["posicao"],
+                                     gale_atual=nivel,
+                                     gale_progression_level=nivel,
+                                     gales_reativos=nivel,
                                      ciclo_gestao=contexto["numero"],
                                      em_recuperacao=contexto["prejuizo_alocado"] > 0)
         if contexto["prejuizo_alocado"] > 0:
@@ -2631,7 +2635,7 @@ def finalizar_operacao_global(banca):
                 "resultado_liquido": resultado_operacao / 100,
                 "entrada": float(contexto.get("entrada", 0.0)),
                 "gale_inicio": int(contexto.get("posicao", 0)),
-                "gales": int(contexto.get("gales", 0)),
+                "gales": None if RECUPERACAO_ATE_WIN else int(contexto.get("gales", 0)),
                 "multiplicador": float(multiplicador_por_gales(contexto.get("gales", 0))),
                 "ultimo_nivel": int(contexto.get("ultimo_nivel", 0)),
                 "recuperacao": float(contexto.get("prejuizo_alocado", 0.0)),
@@ -2700,11 +2704,11 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
         if not ok:
             return
 
-        gales = int(contexto["gales"])
+        gales = "ilimitados"
         log.info(
-            "GESTAO | banca=%s | operação=%s | entrada_base=%s %.2f | gales_disponiveis=%s | "
-            "regra=cinco_gales_fixos_independente_do_resultado | multiplicador=x%.1f | entrada_par_dividida | "
-            "pre_stop=1/3_saldo_atual | reset_gales=desativado_por_contagem | conta=PRACTICE",
+            "GESTAO | banca=%s | operação=%s | entrada_base=%s %.2f | gales=%s | "
+            "regra=dobrar_apos_loss_ate_win | multiplicador=x%.1f | entrada_par_dividida | "
+            "pre_stop=desativado | recuperacao_sem_limite | conta=PRACTICE",
             banca, contexto["numero"], getattr(api, "currency", "USD"),
             contexto["entrada"], gales, MULTIPLICADOR_GALE,
         )
@@ -2733,14 +2737,15 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
             f"🔥 Score: {score}/100\n"
             f"💵 Entrada da banca: {getattr(api, 'currency', 'USD')} {contexto['entrada']:.2f} "
             f"(dupla total R$ {contexto['entrada_compartilhada_total_brl']:.2f})\n"
-            "🔄 Perdas compartilhadas no próximo sinal pareado\n"
-            "🛡 Pré-stop loss: 1/3 do saldo PRACTICE atual\n"
-            f"🔢 Gales fixos: {gales} por operação | win/loss não alteram | x{MULTIPLICADOR_GALE:g}\n"
+            "🔄 Recuperação individual: dobra x2 após cada loss até win\n"
+            "🛡 Pré-stop loss desativado\n"
+            "🔢 Gales sem limite; vitória volta a R$ 2 por banca\n"
             "⏳ Sem venda antecipada: aguardar o vencimento para o payout do contrato.\n"
             "🧪 IQ Option PRACTICE"
         )
 
-        for nivel in range(gales + 1):
+        nivel = 0
+        while True:
             if nivel > 0:
                 ok, order_id, _ = enviar_ordem_gerida(
                     banca, ativo, direcao, expiracao, nivel
@@ -2760,8 +2765,9 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
                 resultado.upper(), banca, ativo, order_id, timeframe_analise,
                 nivel, lucro,
             )
-            if resultado == "loss" and nivel < gales:
+            if resultado == "loss":
                 time.sleep(1)
+                nivel += 1
                 continue
 
             with estado_lock:
@@ -2782,7 +2788,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
                 f"🏦 {banca} | {ativo}\n"
                 f"⏱ M{timeframe_analise} / Digital M{expiracao}\n"
                 f"💵 Resultado líquido da operação: {getattr(api, 'currency', 'USD')} {liquido:.2f}\n"
-                f"🔢 Próximos gales fixos: {estado} | win/loss não alteram\n"
+                f"🔢 Próxima recuperação: dobra x2 após loss | próximo gale: {estado}\n"
                 f"📊 Total: {stats['wins']} WIN / {stats['losses']} LOSS\n"
                 f"💰 Saldo IQ Option PRACTICE: {texto_saldo()} {getattr(api, 'currency', '')}"
             )
@@ -2872,14 +2878,14 @@ def reservar_bancas_sinal_pareado(ativo, direcao_sinal, score, timeframe, expira
     if stop_win_reiniciado:
         log.warning(
             "STOP WIN CONJUNTO | lucro_par=R$ %.2f | meta=R$ %.2f | "
-            "CALL_PUT_reiniciadas_juntas=true | entrada_por_banca=R$ %.2f | gales=%s",
-            lucro_par_stop_win_brl, STOP_WIN_BRL, ENTRADA_BASE_BRL, GALES_INICIAIS,
+            "CALL_PUT_reiniciadas_juntas=true | entrada_por_banca=R$ %.2f | gales=ilimitados | multiplicador=x%.1f",
+            lucro_par_stop_win_brl, STOP_WIN_BRL, ENTRADA_BASE_BRL, MULTIPLICADOR_GALE,
         )
         telegram(
             "🏁 STOP-WIN CONJUNTO ATINGIDO\n"
             f"Lucro líquido combinado: R$ {lucro_par_stop_win_brl:.2f} (meta R$ {STOP_WIN_BRL:.2f}). "
             f"As bancas CALL e PUT reiniciaram juntas em R$ {ENTRADA_BASE_BRL:.2f} cada, "
-            f"com {GALES_INICIAIS} gales fixos e multiplicador x{MULTIPLICADOR_GALE:.0f}. "
+            f"com recuperação por dobra x{MULTIPLICADOR_GALE:.0f} até win e sem pré-stop loss. "
             "IQ Option PRACTICE"
         )
     return tuple(BANCAS)
@@ -3611,14 +3617,14 @@ log.info(
     EXECUTAR_ORDENS
 )
 
-log.info("ENTRADA COMPARTILHADA = total R$ %.2f | R$ %.2f por banca | sem progressão e sem recuperação", entrada_compartilhada_total_brl, entrada_compartilhada_total_brl / len(BANCAS))
+log.info("ENTRADA COMPARTILHADA = base total R$ %.2f | R$ %.2f por banca | dobra x2 após loss até win", entrada_compartilhada_total_brl, entrada_compartilhada_total_brl / len(BANCAS))
 
 log.info(
     "GERENCIAMENTO | 2 bancas CALL/PUT juntas | entrada R$ %.2f por banca (total R$ %.2f) | "
-    "sem recuperação | gales fixos: %s por operação | multiplicador=x%.1f | "
-    "pré-stop=1/3 do saldo PRACTICE atual | stop-win combinado R$ %.2f, reinicia as duas juntas | TIMEFRAMES: %s",
+    "recuperação: dobra x2 após loss até win, gales ilimitados | multiplicador=x%.1f | "
+    "pré-stop desativado | stop-win combinado R$ %.2f, reinicia as duas juntas | TIMEFRAMES: %s",
     entrada_compartilhada_total_brl / len(BANCAS), entrada_compartilhada_total_brl,
-    GALES_INICIAIS, MULTIPLICADOR_GALE, STOP_WIN_BRL,
+    MULTIPLICADOR_GALE, STOP_WIN_BRL,
     " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))
 )
 

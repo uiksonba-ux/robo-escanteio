@@ -2271,7 +2271,7 @@ def snapshot_gestao_global():
             "ordens_pendentes": len(ordens_pendentes),
             "ciclos": "ilimitados",
             "regra_gales": "Sempre 2 gales por banca; win e loss não alteram a quantidade.",
-            "regra_recuperacao": "Base de cada banca = 1% do saldo PRACTICE, mínimo R$ 2. Perdas do par são somadas ao próximo total e divididas igualmente; duas vitórias recalculam a base."
+            "regra_recuperacao": "Base de cada banca = 1% do saldo PRACTICE, mínimo R$ 2. Perdas do par são somadas ao próximo total e divididas igualmente; duas vitórias recalculam a base.",
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
         }

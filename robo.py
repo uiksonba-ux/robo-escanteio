@@ -2151,6 +2151,11 @@ def reiniciar_gestao_banca_apos_pre_stop(banca, perda_operacao):
         dados["entradas_recuperacao_restantes"] = 0
         dados["recuperacao_estendida"] = False
         recuperacoes_em_curso.discard(banca)
+        pair_id = dados.get("pair_id")
+        pair = pares_compartilhados.get(pair_id) if pair_id else None
+        if pair is not None:
+            # Ao concluir este par, uma nova rodada começa pela base recalculada.
+            pair["pre_stop_reiniciar"] = True
     log.warning(
         "PRE-STOP LOSS | banca=%s | perda_conta=%.2f | limite_conta=%.2f | limite_brl=%.2f | "
         "banca_reiniciada=true | recuperacao_zerada=true | historico_global_preservado=true | conta=PRACTICE",
@@ -2543,7 +2548,10 @@ def registrar_resultado_entrada_compartilhada(pair_id, banca, resultado_centavos
 
         resultados = [pair["resultados"][nome] for nome in BANCAS]
         base_total = float(pair["entrada_total_brl"])
-        if all(resultado is not None and resultado > 0 for resultado in resultados):
+        if pair.get("pre_stop_reiniciar"):
+            proxima_entrada_total = obter_entrada_compartilhada_base_brl()
+            motivo = "pre_stop_reinicia_base"
+        elif all(resultado is not None and resultado > 0 for resultado in resultados):
             proxima_entrada_total = obter_entrada_compartilhada_base_brl()
             motivo = "duas_vitorias_recalcula_1pct_minimo2"
         else:
@@ -2855,6 +2863,7 @@ def reservar_bancas_sinal_pareado(ativo, direcao_sinal, score, timeframe, expira
         pares_compartilhados[pair_id] = {
             "entrada_total_brl": entrada_total_brl,
             "resultados": {},
+            "pre_stop_reiniciar": False,
         }
         for banca in BANCAS:
             estado_frentes[banca].update({

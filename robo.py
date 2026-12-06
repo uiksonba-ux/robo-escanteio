@@ -673,7 +673,7 @@ def conectar():
             f"🏦 {QTD_BANCAS} bancas CALL/PUT no mesmo sinal | resultado compartilhado\n"
             f"⏱ {' · '.join(f'M{tf}' for tf in sorted(TIMEFRAMES))} | Opções digitais CALL/PUT\n"
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
-            "🛡 Pré-stop loss: 1/3 do saldo PRACTICE atual, recalculado a cada entrada\n"
+            "🛡 Pré-stop loss desativado\n"
             "📈 Três bancas: CALL fixa, PUT fixa e BANCA SINAL acompanha o sinal\n"
             "💵 Entrada de R$ 2,00 por banca; total inicial R$ 6,00\n"
             "📊 Até 5 gales por banca, multiplicador X2; após G5 loss, a sequência termina\n"

@@ -2277,10 +2277,10 @@ def snapshot_gestao_global():
                 for banca in BANCAS
             },
             "prejuizo_por_banca": prejuizo_por_banca,
-            "sequencia_gales": list(range(maior_gale_atual + 1)),
+            "sequencia_gales": list(range(MAX_GALES + 1)),
             "entradas_por_gale": {
                 nivel: round(obter_entrada_base() * (MULTIPLICADOR_GALE ** nivel), 2)
-                for nivel in range(maior_gale_atual + 1)
+                for nivel in range(MAX_GALES + 1)
             },
             "multiplicador_gale": MULTIPLICADOR_GALE,
             "pre_stop_loss_brl": obter_limite_pre_stop_loss_brl(),
@@ -2313,7 +2313,7 @@ def marcar_envio_indeterminado(banca, ativo, nivel, valor, motivo):
 
 
 def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
-    """Envia a entrada inicial ou um gale com multiplicador fixo de 3x."""
+    """Envia a entrada inicial ou um dos gales limitados com multiplicador x2."""
     global entradas_globais_aceitas, ultimo_saldo_demo
     with contador_entrada_lock:
         with estado_lock:
@@ -2329,6 +2329,9 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
             if (nivel == 0 and contexto is not None) or (nivel > 0 and contexto is None):
                 log.warning("SINAL BLOQUEADO | banca=%s | ativo=%s | motivo=operacao_incompativel", banca, ativo)
                 return False, "operacao_incompativel", contexto
+            if nivel < 0 or nivel > MAX_GALES:
+                log.warning("SINAL BLOQUEADO | banca=%s | ativo=%s | motivo=max_gales | nivel=%s | max=%s", banca, ativo, nivel, MAX_GALES)
+                return False, "max_gales_alcancado", contexto
             if nivel > 0 and nivel != contexto["ultimo_nivel_local"] + 1:
                 log.warning("SINAL BLOQUEADO | banca=%s | ativo=%s | motivo=nivel_invalido | nivel=%s", banca, ativo, nivel)
                 return False, "nivel_invalido", contexto
@@ -2378,7 +2381,7 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
                 contexto = {
                     "posicao": 0,
                     "numero": estado_frentes[banca]["ciclo_gestao"] + 1,
-                    "gales": None,
+                    "gales": MAX_GALES,
                     "assertividade_banca": assertividade_atual,
                     "base": base_para_entrada,
                     "entrada": base_para_entrada,

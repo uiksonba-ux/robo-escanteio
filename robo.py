@@ -18,7 +18,7 @@ from iq_option_client import IQOptionClient
 # VERSÃO
 # ============================================================
 
-VERSAO = "BASKARAIDO-IQ-PRACTICE-3BANKS-CALL-PUT-SIGNAL-5GALES-X2-STOPWIN10"
+VERSAO = "BASKARAIDO-IQ-PRACTICE-3BANKS-CALL-PUT-SIGNAL-2GALES-X3-STOPWIN10"
 
 app = Flask(__name__)
 
@@ -176,17 +176,17 @@ TEMPO_BLOQUEIO = env_int(
 
 ENTRADA_MINIMA = 2.00
 
-MULTIPLICADOR_GALE = 2.0
-MULTIPLICADORES_POR_GALES = {nivel: 2.0 for nivel in range(6)}
+MULTIPLICADOR_GALE = 3.0
+MULTIPLICADORES_POR_GALES = {nivel: 3.0 for nivel in range(3)}
 
-# Cada banca faz a entrada inicial e no máximo cinco gales x2.
+# Cada banca faz a entrada inicial e no máximo dois gales x3.
 RECUPERACAO_ATE_WIN = False
 GALES_INICIAIS = 0
 GALES_MINIMOS = 0
-GALES_POR_CICLO = 5
-MAX_GALES = 5
+GALES_POR_CICLO = 2
+MAX_GALES = 2
 
-# Sem recuperação percentual adicional e sem pré-stop loss; após G5 loss, a sequência termina.
+# Sem recuperação percentual adicional e sem pré-stop loss; após G2 loss, a sequência termina.
 RECUPERACAO_PERCENTUAL = 0.0
 PRE_STOP_LOSS_PERCENTUAL = Decimal("0")
 # Expired portfolio rows are ignored after a settlement grace period.
@@ -676,7 +676,7 @@ def conectar():
             "🛡 Pré-stop loss desativado\n"
             "📈 Três bancas: CALL fixa, PUT fixa e BANCA SINAL acompanha o sinal\n"
             "💵 Entrada de R$ 2,00 por banca; total inicial R$ 6,00\n"
-            "📊 Até 5 gales por banca, multiplicador X2; após G5 loss, a sequência termina\n"
+            "📊 Até 2 gales por banca, multiplicador X3; após G2 loss, a sequência termina\n"
             "🔁 A BANCA SINAL alterna a direção em cada gale.\n"
             f"🏁 Stop-win conjunto: R$ {STOP_WIN_BRL:.2f}; as três bancas reiniciam juntas\n"
             "⏳ Aguardar o vencimento do contrato para liquidar"
@@ -1997,8 +1997,8 @@ def atualizar_progressao_gale(banca, nivel, resultado):
         dados["gale_progression_level"] = proximo
         dados["gale_atual"] = proximo
         dados["gales_reativos"] = proximo
-    log.info("RECUPERACAO X2 | banca=%s | resultado=%s | gale_atual=%s | proxima_sequencia=R$ %.2f",
-             banca, resultado.upper(), atual, ENTRADA_BASE_BRL)
+    log.info("SEQUÊNCIA ENCERRADA | banca=%s | resultado=%s | gale_atual=%s | próximo_mult=x%.1f | próxima_entrada=R$ %.2f",
+             banca, resultado.upper(), atual, MULTIPLICADOR_GALE, ENTRADA_BASE_BRL)
     return proximo
 
 def multiplicador_por_gales(quantidade_gales):
@@ -2252,7 +2252,7 @@ def snapshot_gestao_global():
             "recuperacoes_em_curso": sorted(recuperacoes_em_curso),
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "Até 5 gales por banca; cada gale dobra a entrada (x2); G5 loss encerra a sequência e a próxima começa em R$ 2.",
+            "regra_gales": "Até 2 gales por banca; multiplicador x3 por gale; G2 loss encerra a sequência e a próxima começa em R$ 2.",
             "gales_sem_limite": False,
             "max_gales_por_banca": MAX_GALES,
             "multiplicador_gale": MULTIPLICADOR_GALE,
@@ -2296,7 +2296,7 @@ def snapshot_gestao_global():
             "envios_indeterminados_count": len(envios_indeterminados),
             "ordens_pendentes": len(ordens_pendentes),
             "ciclos": "ilimitados",
-            "regra_gales": "Até 5 gales por banca, multiplicador x2; após loss no G5, encerra a sequência.",
+            "regra_gales": "Até 2 gales por banca, multiplicador x3; após loss no G2, encerra a sequência.",
             "regra_recuperacao": "Sem recuperação percentual extra; a BANCA SINAL alterna CALL/PUT nos gales.",
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
@@ -2313,7 +2313,7 @@ def marcar_envio_indeterminado(banca, ativo, nivel, valor, motivo):
 
 
 def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
-    """Envia a entrada inicial ou um dos gales limitados com multiplicador x2."""
+    """Envia a entrada inicial ou um dos gales limitados com multiplicador x3."""
     global entradas_globais_aceitas, ultimo_saldo_demo
     with contador_entrada_lock:
         with estado_lock:
@@ -2423,7 +2423,7 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
                 )
                 if nivel == 0:
                     log.info(
-                        "ENTRADA BASE | banca=%s | stake_conta=%.2f | moeda=%s | recuperacao=dobro_x2_ate_win",
+                        "ENTRADA BASE | banca=%s | stake_conta=%.2f | moeda=%s | multiplicador=x3;gales_max=2",
                         banca, valor, getattr(api, "currency", "BRL"),
                     )
                 else:
@@ -2728,7 +2728,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
         gales = MAX_GALES
         log.info(
             "GESTAO | banca=%s | operação=%s | entrada_base=%s %.2f | gales_max=%s | "
-            "regra=dobrar_apos_loss_ate_G5 | multiplicador=x%.1f | entrada_triplo_dividida | "
+            "regra=aplicar_gale_ate_G2 | multiplicador=x%.1f | entrada_triplo_dividida | "
             "pre_stop=desativado | recuperacao_extra=desativada | conta=PRACTICE",
             banca, contexto["numero"], getattr(api, "currency", "USD"),
             contexto["entrada"], gales, MULTIPLICADOR_GALE,
@@ -2760,7 +2760,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
             f"🔥 Score: {score}/100\n"
             f"💵 Entrada da banca: {getattr(api, 'currency', 'USD')} {contexto['entrada']:.2f} "
             f"(três bancas: total inicial R$ {contexto['entrada_compartilhada_total_brl']:.2f})\n"
-            f"🔄 Até {MAX_GALES} gales por banca, x{MULTIPLICADOR_GALE:.0f}; encerra após G5 loss\n"
+            f"🔄 Até {MAX_GALES} gales por banca, x{MULTIPLICADOR_GALE:.0f}; encerra após G2 loss\n"
             "🔀 BANCA SINAL alterna a direção em cada gale\n"
             "🛡 Pré-stop loss desativado; sem recuperação percentual extra\n"
             "⏳ Sem venda antecipada: aguardar o vencimento para o payout do contrato.\n"
@@ -3652,7 +3652,7 @@ log.info("ENTRADA COMPARTILHADA = base total R$ %.2f | R$ %.2f por banca | sequ�
 
 log.info(
     "GERENCIAMENTO | 3 bancas (CALL fixa, PUT fixa, sinal alternado) | entrada R$ %.2f por banca (total R$ %.2f) | "
-    "até %s gales x%.1f; G5 loss encerra sequência | pré-stop desativado | "
+    "até %s gales x%.1f; G2 loss encerra sequência | pré-stop desativado | "
     "stop-win conjunto R$ %.2f, reinicia as três juntas | TIMEFRAMES: %s",
     entrada_compartilhada_total_brl / len(BANCAS), entrada_compartilhada_total_brl,
     MAX_GALES, MULTIPLICADOR_GALE, STOP_WIN_BRL,

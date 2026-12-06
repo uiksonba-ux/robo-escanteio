@@ -2254,7 +2254,7 @@ def snapshot_gestao_global():
             "reinicializacao_gales_por_contagem": False,
             "regra_gales": "Até 5 gales por banca; cada gale dobra a entrada (x2); G5 loss encerra a sequência e a próxima começa em R$ 2.",
             "gales_sem_limite": False,
-            "gales_por_banca": MAX_GALES,
+            "max_gales_por_banca": MAX_GALES,
             "multiplicador_gale": MULTIPLICADOR_GALE,
             "direcao_por_banca": {"BANCA CALL": "CALL fixa", "BANCA PUT": "PUT fixa", BANCA_SINAL: "segue o sinal e alterna a cada gale"},
             "recuperacao_por_dobra": True,

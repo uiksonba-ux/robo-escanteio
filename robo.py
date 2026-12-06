@@ -18,7 +18,7 @@ from iq_option_client import IQOptionClient
 # VERSÃO
 # ============================================================
 
-VERSAO = "BASKARAIDO-IQ-PRACTICE-3BANKS-CALL-PUT-SIGNAL-2GALES-X3-SHARED-RECOVERY-STOPWIN10"
+VERSAO = "BASKARAIDO-IQ-PRACTICE-3BANKS-CALL-PUT-SIGNAL-2GALES-X2-SHARED-RECOVERY-1PCT-STOPWIN10"
 
 app = Flask(__name__)
 
@@ -176,10 +176,10 @@ TEMPO_BLOQUEIO = env_int(
 
 ENTRADA_MINIMA = 2.00
 
-MULTIPLICADOR_GALE = 3.0
-MULTIPLICADORES_POR_GALES = {nivel: 3.0 for nivel in range(3)}
+MULTIPLICADOR_GALE = 2.0
+MULTIPLICADORES_POR_GALES = {nivel: 2.0 for nivel in range(3)}
 
-# Cada banca faz a entrada inicial e no máximo dois gales x3.
+# Cada banca calcula 1% do saldo PRACTICE (mínimo R$ 2) e no máximo dois gales x2.
 RECUPERACAO_ATE_WIN = False
 GALES_INICIAIS = 0
 GALES_MINIMOS = 0
@@ -196,10 +196,10 @@ QTD_BANCAS = 3
 
 # Estatística por banca em janelas de 100 operações; os gales não reiniciam por contagem de operações.
 
-# Entrada-base de R$ 2,00 por banca, acrescida de um terço da dívida compartilhada.
+# Entrada-base de 1% do saldo por banca (mínimo R$ 2), acrescida de um terço da dívida compartilhada.
 ENTRADA_BASE_BRL = 2.00
 ENTRADA_COMPARTILHADA_INICIAL_BRL = 6.00
-ENTRADA_PERCENTUAL = 0.0
+ENTRADA_PERCENTUAL = 0.01
 entrada_compartilhada_total_brl = ENTRADA_COMPARTILHADA_INICIAL_BRL
 entrada_compartilhada_inicializada = False
 divida_recuperacao_compartilhada_centavos = 0
@@ -267,9 +267,28 @@ def converter_conta_para_brl(valor_conta, cliente=None):
 
 
 
-def obter_entrada_base_brl(saldo=None, cliente=None):
-    """Retorna R$ 2,00 de base mais a parcela da dívida compartilhada."""
-    del saldo, cliente
+def obter_entrada_base_sem_recuperacao_brl(saldo=None, cliente=None):
+    """Retorna 1% do saldo PRACTICE convertido para BRL, respeitando o mínimo."""
+    global ultimo_saldo_demo
+    if saldo is None:
+        with estado_lock:
+            saldo = ultimo_saldo_demo
+    base_brl = ENTRADA_BASE_BRL
+    try:
+        saldo = float(saldo)
+        if math.isfinite(saldo) and saldo >= 0:
+            saldo_brl = converter_conta_para_brl(saldo, cliente)
+            percentual = (Decimal(str(saldo_brl)) * Decimal(str(ENTRADA_PERCENTUAL))).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            base_brl = max(ENTRADA_BASE_BRL, float(percentual))
+    except (ArithmeticError, TypeError, ValueError, OverflowError):
+        log.warning("ENTRADA PERCENTUAL INDISPONIVEL | usando minimo de R$ %.2f", ENTRADA_BASE_BRL)
+    return round(base_brl, 2)
+
+
+def obter_parcela_divida_compartilhada_brl():
+    """Retorna a parcela da dívida compartilhada atribuída a cada banca."""
     with estado_lock:
         divida_centavos = max(0, int(divida_recuperacao_compartilhada_centavos))
     quantidade_bancas = max(1, len(BANCAS))
@@ -278,12 +297,15 @@ def obter_entrada_base_brl(saldo=None, cliente=None):
             Decimal("1"), rounding=ROUND_HALF_UP
         )
     )
-    base_centavos = int(
-        (Decimal(str(ENTRADA_BASE_BRL)) * 100).quantize(
-            Decimal("1"), rounding=ROUND_HALF_UP
-        )
-    )
-    return round((base_centavos + parcela_centavos) / 100, 2)
+    return round(parcela_centavos / 100, 2)
+
+
+def obter_entrada_base_brl(saldo=None, cliente=None):
+    """Retorna a base de 1% (mínimo R$ 2) mais a parcela da dívida compartilhada."""
+    base_centavos = int((Decimal(str(obter_entrada_base_sem_recuperacao_brl(saldo, cliente))) * 100).quantize(
+        Decimal("1"), rounding=ROUND_HALF_UP
+    ))
+    return round((base_centavos + int(round(obter_parcela_divida_compartilhada_brl() * 100))) / 100, 2)
 
 
 def obter_entrada_compartilhada_base_brl(saldo=None, cliente=None):
@@ -672,7 +694,7 @@ def conectar():
             entrada_compartilhada_inicializada = True
             log.info(
                 "ENTRADA BASE INICIAL | R$ %.2f por banca | total_par=R$ %.2f",
-                ENTRADA_BASE_BRL, entrada_compartilhada_total_brl,
+                entrada_compartilhada_total_brl / len(BANCAS), entrada_compartilhada_total_brl,
             )
         entrada = obter_entrada_base(saldo)
         moeda = nova.currency
@@ -693,7 +715,7 @@ def conectar():
             "🛡 Pré-stop loss desativado\n"
             "📈 Três bancas: CALL fixa, PUT fixa e BANCA SINAL acompanha o sinal\n"
             f"💵 Entrada-base atual: R$ {obter_entrada_base_brl():.2f} por banca; total R$ {entrada_compartilhada_total_brl:.2f}\n"
-            "📊 Até 2 gales por banca, multiplicador X3; após G2 loss, a sequência termina\n"
+            "📊 Entrada de 1% do saldo (mínimo R$ 2) por banca; até 2 gales x2.\n"
             "🔁 A BANCA SINAL alterna a direção em cada gale.\n"
             f"🏁 Stop-win conjunto: R$ {STOP_WIN_BRL:.2f}; as três bancas reiniciam juntas\n"
             "⏳ Aguardar o vencimento do contrato para liquidar"
@@ -1722,7 +1744,7 @@ def executar_ordem(banca, ativo, valor, direcao, expiracao, profit_target=None):
         saldo = float("nan")
     if not math.isfinite(saldo) or saldo < 0:
         return recusar("saldo_indisponivel")
-    if valor > saldo or valor < ENTRADA_MINIMA:
+    if valor > saldo or valor < converter_brl_para_conta(ENTRADA_MINIMA, cliente):
         return recusar("saldo_insuficiente")
     try:
         disponibilidade = ativo_digital_disponivel(ativo)
@@ -2279,7 +2301,7 @@ def snapshot_gestao_global():
             "recuperacoes_em_curso": sorted(recuperacoes_em_curso),
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "Até 2 gales x3 por banca; após G2 loss, a próxima base é R$ 2 + dívida compartilhada/3.",
+            "regra_gales": "Entrada por banca = maior entre R$ 2 e 1% do saldo PRACTICE, mais dívida compartilhada/3; até 2 gales x2.",
             "gales_sem_limite": False,
             "max_gales_por_banca": MAX_GALES,
             "multiplicador_gale": MULTIPLICADOR_GALE,
@@ -2324,8 +2346,8 @@ def snapshot_gestao_global():
             "envios_indeterminados_count": len(envios_indeterminados),
             "ordens_pendentes": len(ordens_pendentes),
             "ciclos": "ilimitados",
-            "regra_gales": "Até 2 gales por banca, multiplicador x3; após loss no G2, encerra a sequência.",
-            "regra_recuperacao": "Dívida líquida compartilhada entre as 3 bancas: losses líquidos aumentam, lucros líquidos reduzem; entrada-base = R$ 2 + dívida/3 até zerar.",
+            "regra_gales": "Até 2 gales por banca, multiplicador x2; após loss no G2, encerra a sequência.",
+            "regra_recuperacao": "Dívida líquida compartilhada entre as 3 bancas: losses líquidos aumentam, lucros líquidos reduzem; base = maior entre R$ 2 e 1% do saldo PRACTICE, mais dívida/3.",
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
         }
@@ -2341,7 +2363,7 @@ def marcar_envio_indeterminado(banca, ativo, nivel, valor, motivo):
 
 
 def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
-    """Envia a entrada inicial ou um dos gales limitados com multiplicador x3."""
+    """Envia a entrada inicial ou um dos gales limitados com multiplicador x2."""
     global entradas_globais_aceitas, ultimo_saldo_demo
     with contador_entrada_lock:
         with estado_lock:
@@ -2384,7 +2406,7 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
                     entrada_total_brl = float(pair.get("entrada_total_brl", entrada_compartilhada_total_brl))
                 entrada_brl = round(entrada_total_brl / len(BANCAS), 2)
                 base_para_entrada = converter_brl_para_conta(entrada_brl, api)
-                prejuizo_aplicado = round(entrada_brl - ENTRADA_BASE_BRL, 2)
+                prejuizo_aplicado = float(pair.get("prejuizo_alocado_brl", obter_parcela_divida_compartilhada_brl()))
                 log.info(
                     "ENTRADA COMPARTILHADA | banca=%s | entrada_total_par=R$ %.2f | "
                     "entrada_banca=R$ %.2f | stake_conta=%.2f %s",
@@ -2435,7 +2457,7 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
                 log.warning("SINAL BLOQUEADO | banca=%s | motivo=pre_stop_loss | perda_atual=%.2f | proxima_entrada=%.2f | limite_conta=%.2f | limite_brl=%.2f", banca, perda_atual_centavos / 100, valor, obter_limite_pre_stop_loss_conta(saldo), obter_limite_pre_stop_loss_brl(saldo) or 0.0)
             if bloqueio_pre_stop:
                 reservas_pendentes.pop(banca, None)
-            elif valor > disponivel or valor < ENTRADA_MINIMA:
+            elif valor > disponivel or valor < converter_brl_para_conta(ENTRADA_MINIMA, api):
                 log.warning(
                     "SINAL BLOQUEADO | banca=%s | ativo=%s | motivo=saldo_insuficiente | "
                     "nivel=%s | valor=%s | saldo=%.2f | disponivel=%.2f",
@@ -2451,8 +2473,8 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
                 )
                 if nivel == 0:
                     log.info(
-                        "ENTRADA BASE | banca=%s | stake_conta=%.2f | moeda=%s | multiplicador=x3;gales_max=2",
-                        banca, valor, getattr(api, "currency", "BRL"),
+                        "ENTRADA BASE | banca=%s | stake_conta=%.2f | moeda=%s | multiplicador=x%.1f;gales_max=2",
+                        banca, valor, getattr(api, "currency", "BRL"), MULTIPLICADOR_GALE,
                     )
                 else:
                     log.info(
@@ -2907,6 +2929,12 @@ def reservar_bancas_sinal_pareado(ativo, direcao_sinal, score, timeframe, expira
         return None
     stop_win_reiniciado = False
     lucro_par_stop_win_brl = 0.0
+    saldo_percentual = obter_saldo_atual()
+    if saldo_percentual is None:
+        with estado_lock:
+            saldo_percentual = ultimo_saldo_demo
+    entrada_tripla_calculada_brl = obter_entrada_compartilhada_base_brl(saldo_percentual, api)
+    prejuizo_alocado_brl = obter_parcela_divida_compartilhada_brl()
     with estado_lock:
         if stop_win_pareado_pendente:
             if (any(estado_frentes[b]["ocupada"] or estado_frentes[b]["envio_indeterminado"]
@@ -2926,7 +2954,7 @@ def reservar_bancas_sinal_pareado(ativo, direcao_sinal, score, timeframe, expira
                 dados["gales_reativos"] = GALES_INICIAIS
                 recuperacoes_em_curso.discard(banca)
             lucro_par_stop_win_brl = lucro_liquido_pareado_centavos / 100
-            entrada_compartilhada_total_brl = obter_entrada_compartilhada_base_brl()
+            entrada_compartilhada_total_brl = entrada_tripla_calculada_brl
             lucro_liquido_pareado_centavos = 0
             stop_win_pareado_pendente = False
             stop_win_reiniciado = True
@@ -2942,9 +2970,11 @@ def reservar_bancas_sinal_pareado(ativo, direcao_sinal, score, timeframe, expira
             log.info("SINAL PAREADO ADIADO | ativo=%s | motivo=uma_banca_indisponivel", ativo)
             return None
         pair_id = f"{time.monotonic_ns()}:{ativo}"
-        entrada_total_brl = round(float(entrada_compartilhada_total_brl), 2)
+        entrada_total_brl = round(float(entrada_tripla_calculada_brl), 2)
+        entrada_compartilhada_total_brl = entrada_total_brl
         pares_compartilhados[pair_id] = {
             "entrada_total_brl": entrada_total_brl,
+            "prejuizo_alocado_brl": prejuizo_alocado_brl,
             "resultados": {},
             "pre_stop_reiniciar": False,
         }
@@ -2961,12 +2991,12 @@ def reservar_bancas_sinal_pareado(ativo, direcao_sinal, score, timeframe, expira
         log.warning(
             "STOP WIN CONJUNTO | lucro_par=R$ %.2f | meta=R$ %.2f | "
             "tres_bancas_reiniciadas_juntas=true | entrada_por_banca=R$ %.2f | gales_max=%s | multiplicador=x%.1f",
-            lucro_par_stop_win_brl, STOP_WIN_BRL, ENTRADA_BASE_BRL, MAX_GALES, MULTIPLICADOR_GALE,
+            lucro_par_stop_win_brl, STOP_WIN_BRL, entrada_compartilhada_total_brl / len(BANCAS), MAX_GALES, MULTIPLICADOR_GALE,
         )
         telegram(
             "🏁 STOP-WIN CONJUNTO ATINGIDO\n"
             f"Lucro líquido combinado: R$ {lucro_par_stop_win_brl:.2f} (meta R$ {STOP_WIN_BRL:.2f}). "
-            f"As três bancas reiniciaram juntas em R$ {ENTRADA_BASE_BRL:.2f} cada, "
+            f"As três bancas reiniciaram juntas pela base de 1% do saldo (mínimo R$ 2) mais a dívida compartilhada rateada. "
             f"com até {MAX_GALES} gales x{MULTIPLICADOR_GALE:.0f} e recuperação compartilhada pela dívida; sem pré-stop loss. "
             "IQ Option PRACTICE"
         )

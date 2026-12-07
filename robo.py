@@ -18,7 +18,7 @@ from iq_option_client import IQOptionClient
 # VERSÃO
 # ============================================================
 
-VERSAO = "BASKARAIDO-IQ-PRACTICE-3BANKS-CALL-PUT-SIGNAL-2GALES-X2-SHARED-RECOVERY-1PCT-STOPWIN10"
+VERSAO = "BASKARAIDO-IQ-PRACTICE-3BANKS-INDEPENDENT-REAL-SIGNALS-2GALES-X2-SHARED-RECOVERY-1PCT-STOPWIN10"
 
 app = Flask(__name__)
 
@@ -179,7 +179,7 @@ ENTRADA_MINIMA = 2.00
 MULTIPLICADOR_GALE = 2.0
 MULTIPLICADORES_POR_GALES = {nivel: 2.0 for nivel in range(3)}
 
-# Cada banca calcula 1% do saldo PRACTICE (mínimo R$ 2) e no máximo dois gales x2.
+# Cada banca usa sinais reais independentes, base percentual compartilhada e até dois gales x2 na direção do sinal.
 RECUPERACAO_ATE_WIN = False
 GALES_INICIAIS = 0
 GALES_MINIMOS = 0
@@ -348,22 +348,19 @@ TIMEFRAMES = {
 # BANCAS
 # ============================================================
 
-BANCA_SINAL = "BANCA SINAL"
-BANCAS = ["BANCA CALL", "BANCA PUT", BANCA_SINAL]
-DIRECAO_POR_BANCA = {"BANCA CALL": "call", "BANCA PUT": "put"}
+BANCAS = ["BANCA 1", "BANCA 2", "BANCA 3"]
 
 
 def direcao_inicial_banca(banca, direcao_sinal):
-    """CALL/PUT ficam fixas; a terceira banca começa na direção do sinal."""
-    return str(direcao_sinal).strip().lower() if banca == BANCA_SINAL else DIRECAO_POR_BANCA[banca]
+    """Cada banca segue o sinal real aprovado pelo scanner."""
+    del banca
+    return str(direcao_sinal).strip().lower()
 
 
 def direcao_banca_no_nivel(banca, direcao_base, nivel):
-    """A BANCA SINAL alterna lado a cada gale; as duas bancas fixas não alternam."""
-    base = str(direcao_base).strip().lower()
-    if banca == BANCA_SINAL and int(nivel) % 2 == 1:
-        return "put" if base == "call" else "call"
-    return base
+    """Os dois gales mantêm a direção original do sinal da banca."""
+    del banca, nivel
+    return str(direcao_base).strip().lower()
 
 
 TIMEFRAME_POR_BANCA = {
@@ -713,10 +710,10 @@ def conectar():
             f"⏱ {' · '.join(f'M{tf}' for tf in sorted(TIMEFRAMES))} | Opções digitais CALL/PUT\n"
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
             "🛡 Pré-stop loss desativado\n"
-            "📈 Três bancas: CALL fixa, PUT fixa e BANCA SINAL acompanha o sinal\n"
-            f"💵 Entrada-base atual: R$ {obter_entrada_base_brl():.2f} por banca; total R$ {entrada_compartilhada_total_brl:.2f}\n"
-            "📊 Entrada de 1% do saldo (mínimo R$ 2) por banca; até 2 gales x2.\n"
-            "🔁 A BANCA SINAL alterna a direção em cada gale.\n"
+            "📈 Três bancas independentes; cada uma segue um sinal real do scanner\n"
+            f"💵 Entrada-base atual: R$ {obter_entrada_base_brl():.2f} por banca; total de referência R$ {entrada_compartilhada_total_brl:.2f}\n"
+            "📊 Entrada de 1% do saldo (mínimo R$ 2), mais a parcela da dívida compartilhada; até 2 gales x2.\n"
+            "🔁 Os gales seguem a direção original do sinal aprovado.\n"
             f"🏁 Stop-win conjunto: R$ {STOP_WIN_BRL:.2f}; as três bancas reiniciam juntas\n"
             "⏳ Aguardar o vencimento do contrato para liquidar"
         )
@@ -2301,11 +2298,11 @@ def snapshot_gestao_global():
             "recuperacoes_em_curso": sorted(recuperacoes_em_curso),
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "Entrada por banca = maior entre R$ 2 e 1% do saldo PRACTICE, mais dívida compartilhada/3; até 2 gales x2.",
+            "regra_gales": "Cada banca usa sinal real independente; entrada = maior entre R$ 2 e 1% do saldo PRACTICE, mais dívida compartilhada/3; até 2 gales x2 na direção do sinal.",
             "gales_sem_limite": False,
             "max_gales_por_banca": MAX_GALES,
             "multiplicador_gale": MULTIPLICADOR_GALE,
-            "direcao_por_banca": {"BANCA CALL": "CALL fixa", "BANCA PUT": "PUT fixa", BANCA_SINAL: "segue o sinal e alterna a cada gale"},
+            "direcao_por_banca": {banca: "segue o sinal real; os dois gales mantêm a direção" for banca in BANCAS},
             "recuperacao_por_dobra": False,
             "recuperacao_compartilhada": True,
             "recuperacao_percentual": RECUPERACAO_PERCENTUAL,
@@ -2608,44 +2605,38 @@ def registrar_resultado_ordem(order_id, resultado, lucro):
 
 
 def registrar_resultado_entrada_compartilhada(pair_id, banca, resultado_centavos):
-    """Atualiza a dívida com o resultado líquido conjunto e sinaliza o stop-win."""
+    """Atualiza a dívida e o stop-win pelo resultado líquido de uma operação."""
     global entrada_compartilhada_total_brl, lucro_liquido_pareado_centavos
     global stop_win_pareado_pendente, divida_recuperacao_compartilhada_centavos
     if not pair_id:
         return
     with estado_lock:
-        pair = pares_compartilhados.get(pair_id)
-        if pair is None or banca in pair["resultados"]:
+        trade = pares_compartilhados.get(pair_id)
+        if trade is None or banca in trade["resultados"]:
             return
-        pair["resultados"][banca] = (
-            None if resultado_centavos is None else int(resultado_centavos)
-        )
-        if any(nome not in pair["resultados"] for nome in BANCAS):
+        if resultado_centavos is None:
+            pares_compartilhados.pop(pair_id, None)
             return
-
-        resultados = [pair["resultados"][nome] for nome in BANCAS]
-        resultado_par_conta = sum(
-            resultado for resultado in resultados if resultado is not None
-        )
-        conversao_valida = True
+        trade["resultados"][banca] = int(resultado_centavos)
         try:
-            resultado_par_brl = converter_conta_para_brl(resultado_par_conta / 100.0, api)
-            resultado_par_centavos_brl = em_centavos(resultado_par_brl)
-            lucro_liquido_pareado_centavos += resultado_par_centavos_brl
+            resultado_brl = converter_conta_para_brl(int(resultado_centavos) / 100.0, api)
+            resultado_centavos_brl = em_centavos(resultado_brl)
+            lucro_liquido_pareado_centavos += resultado_centavos_brl
         except Exception as erro:
-            log.error("LUCRO PAREADO SEM CONVERSAO | sinal=%s | tipo=%s", pair_id, type(erro).__name__)
-            resultado_par_brl = 0.0
-            resultado_par_centavos_brl = 0
-            conversao_valida = False
+            log.error("RESULTADO COMPARTILHADO SEM CONVERSAO | sinal=%s | banca=%s | tipo=%s",
+                      pair_id, banca, type(erro).__name__)
+            resultado_brl = 0.0
+            resultado_centavos_brl = 0
 
-        if conversao_valida:
-            if resultado_par_centavos_brl < 0:
-                divida_recuperacao_compartilhada_centavos += -resultado_par_centavos_brl
-            elif resultado_par_centavos_brl > 0:
-                divida_recuperacao_compartilhada_centavos = max(
-                    0,
-                    divida_recuperacao_compartilhada_centavos - resultado_par_centavos_brl,
-                )
+        # Recuperação é compartilhada entre as três bancas; cada sinal real liquidado
+        # adiciona o loss líquido ou desconta o lucro líquido da dívida total.
+        if resultado_centavos_brl < 0:
+            divida_recuperacao_compartilhada_centavos += -resultado_centavos_brl
+        elif resultado_centavos_brl > 0:
+            divida_recuperacao_compartilhada_centavos = max(
+                0,
+                divida_recuperacao_compartilhada_centavos - resultado_centavos_brl,
+            )
 
         compartilhada_por_banca = recuperacao_compartilhada_por_banca_locked()
         for nome, parcela in compartilhada_por_banca.items():
@@ -2660,18 +2651,18 @@ def registrar_resultado_entrada_compartilhada(pair_id, banca, resultado_centavos
             stop_win_pareado_pendente = True
         entrada_compartilhada_total_brl = obter_entrada_compartilhada_base_brl()
         motivo = (
-            "aguardando_reinicio_conjunto_stop_win"
+            "aguardando_bancas_livres_stop_win"
             if stop_win_pareado_pendente else
-            "entrada_base_mais_divida_compartilhada_dividida_por_3"
+            "base_percentual_mais_um_terco_da_divida"
         )
         log.info(
-            "PAR FECHADO | sinal=%s | resultados=%s | resultado_par=R$ %.2f | "
-            "lucro_conjunto=R$ %.2f | divida_recuperacao=R$ %.2f | meta=R$ %.2f | "
-            "stop_win_pendente=%s | proxima_total=R$ %.2f | proxima_por_banca=R$ %.2f | regra=%s",
-            pair_id, resultados, resultado_par_brl,
+            "SINAL REAL LIQUIDADO | sinal=%s | banca=%s | resultado=R$ %.2f | "
+            "lucro_conjunto=R$ %.2f | divida_compartilhada=R$ %.2f | meta=R$ %.2f | "
+            "stop_win_pendente=%s | proxima_base_por_banca=R$ %.2f | regra=%s",
+            pair_id, banca, resultado_brl,
             lucro_liquido_pareado_centavos / 100,
             divida_recuperacao_compartilhada_centavos / 100,
-            STOP_WIN_BRL, stop_win_pareado_pendente, entrada_compartilhada_total_brl,
+            STOP_WIN_BRL, stop_win_pareado_pendente,
             entrada_compartilhada_total_brl / len(BANCAS), motivo,
         )
         pares_compartilhados.pop(pair_id, None)
@@ -2800,7 +2791,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
         gales = MAX_GALES
         log.info(
             "GESTAO | banca=%s | operação=%s | entrada_base=%s %.2f | gales_max=%s | "
-            "regra=aplicar_gale_ate_G2 | multiplicador=x%.1f | entrada_triplo_dividida | "
+            "regra=aplicar_gale_ate_G2 | multiplicador=x%.1f | sinal_real_independente | "
             "pre_stop=desativado | recuperacao_compartilhada=ativa | conta=PRACTICE",
             banca, contexto["numero"], getattr(api, "currency", "USD"),
             contexto["entrada"], gales, MULTIPLICADOR_GALE,
@@ -2831,9 +2822,9 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
             f"📈 Análise M{timeframe_analise} / Digital M{expiracao}\n"
             f"🔥 Score: {score}/100\n"
             f"💵 Entrada da banca: {getattr(api, 'currency', 'USD')} {contexto['entrada']:.2f} "
-            f"(total das três bancas: R$ {contexto['entrada_compartilhada_total_brl']:.2f})\n"
+            f"(referência das bases das três bancas: R$ {contexto['entrada_compartilhada_total_brl']:.2f})\n"
             f"🔄 Até {MAX_GALES} gales por banca, x{MULTIPLICADOR_GALE:.0f}; encerra após G2 loss\n"
-            "🔀 BANCA SINAL alterna a direção em cada gale\n"
+            "🔁 Nos dois gales, manter a direção original do sinal real.\n"
             f"🔁 Recuperação compartilhada aplicada à base: R$ {contexto['prejuizo_alocado']:.2f} por banca\n"
             "🛡 Pré-stop loss desativado\n"
             "⏳ Sem venda antecipada: aguardar o vencimento para o payout do contrato.\n"
@@ -2919,28 +2910,32 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
 # ============================================================
 
 
-def reservar_bancas_sinal_pareado(ativo, direcao_sinal, score, timeframe, expiracao):
-    """Reserva as três bancas para o mesmo sinal e aplica o stop-win conjunto."""
+def reservar_banca_sinal(ativo, direcao_sinal, score, timeframe, expiracao):
+    """Reserva uma banca livre para um sinal real independente."""
     global entrada_compartilhada_total_brl, lucro_liquido_pareado_centavos
-    global stop_win_pareado_pendente
+    global stop_win_pareado_pendente, proxima_banca_indice
     ativo = str(ativo).strip().upper()
-    if not ativo:
-        log.warning("SINAL PAREADO SEM RESERVA | ativo=%s | motivo=ativo_invalido", ativo)
+    direcao_sinal = str(direcao_sinal).strip().lower()
+    if not ativo or direcao_sinal not in {"call", "put"}:
+        log.warning("SINAL REAL SEM RESERVA | ativo=%s | direcao=%s | motivo=entrada_invalida",
+                    ativo, direcao_sinal)
         return None
-    stop_win_reiniciado = False
-    lucro_par_stop_win_brl = 0.0
+
     saldo_percentual = obter_saldo_atual()
     if saldo_percentual is None:
         with estado_lock:
             saldo_percentual = ultimo_saldo_demo
     entrada_tripla_calculada_brl = obter_entrada_compartilhada_base_brl(saldo_percentual, api)
     prejuizo_alocado_brl = obter_parcela_divida_compartilhada_brl()
+    stop_win_reiniciado = False
+    lucro_stop_win_brl = 0.0
+
     with estado_lock:
         if stop_win_pareado_pendente:
             if (any(estado_frentes[b]["ocupada"] or estado_frentes[b]["envio_indeterminado"]
                     for b in BANCAS)
                     or operacoes_ativas or ordens_pendentes or envios_indeterminados):
-                log.info("PAR ESPERANDO FECHAMENTO | motivo=stop_win_conjunto_pendente")
+                log.info("SINAIS REAIS PAUSADOS | motivo=stop_win_aguardando_bancas_livres")
                 return None
             for banca in BANCAS:
                 dados = estado_frentes[banca]
@@ -2953,99 +2948,116 @@ def reservar_bancas_sinal_pareado(ativo, direcao_sinal, score, timeframe, expira
                 dados["gale_atual"] = GALES_INICIAIS
                 dados["gales_reativos"] = GALES_INICIAIS
                 recuperacoes_em_curso.discard(banca)
-            lucro_par_stop_win_brl = lucro_liquido_pareado_centavos / 100
+            lucro_stop_win_brl = lucro_liquido_pareado_centavos / 100
             entrada_compartilhada_total_brl = entrada_tripla_calculada_brl
             lucro_liquido_pareado_centavos = 0
             stop_win_pareado_pendente = False
             stop_win_reiniciado = True
 
         if ativo in ativos_em_uso:
-            log.warning("SINAL PAREADO SEM RESERVA | ativo=%s | motivo=ativo_em_uso", ativo)
+            log.info("SINAL REAL ADIADO | ativo=%s | motivo=ativo_ja_em_uso", ativo)
             return None
-        if any(int(timeframe) not in TIMEFRAME_POR_BANCA.get(b, ()) for b in BANCAS):
-            log.warning("SINAL PAREADO SEM RESERVA | ativo=%s | M%s | motivo=timeframe_nao_habilitado", ativo, timeframe)
+
+        indices = [
+            (proxima_banca_indice + offset) % len(BANCAS)
+            for offset in range(len(BANCAS))
+        ]
+        banca = next(
+            (
+                BANCAS[indice]
+                for indice in indices
+                if int(timeframe) in TIMEFRAME_POR_BANCA.get(BANCAS[indice], ())
+                and not estado_frentes[BANCAS[indice]]["ocupada"]
+                and not estado_frentes[BANCAS[indice]].get("pre_stop_loss_ativo", False)
+                and not estado_frentes[BANCAS[indice]]["envio_indeterminado"]
+            ),
+            None,
+        )
+        if banca is None:
+            log.info("SINAL REAL ADIADO | ativo=%s | motivo=tres_bancas_ocupadas", ativo)
             return None
-        if any(estado_frentes[b]["ocupada"] or estado_frentes[b].get("pre_stop_loss_ativo", False)
-               or estado_frentes[b]["envio_indeterminado"] for b in BANCAS):
-            log.info("SINAL PAREADO ADIADO | ativo=%s | motivo=uma_banca_indisponivel", ativo)
-            return None
-        pair_id = f"{time.monotonic_ns()}:{ativo}"
+
+        proxima_banca_indice = (BANCAS.index(banca) + 1) % len(BANCAS)
+        pair_id = f"{time.monotonic_ns()}:{ativo}:{banca}"
         entrada_total_brl = round(float(entrada_tripla_calculada_brl), 2)
         entrada_compartilhada_total_brl = entrada_total_brl
         pares_compartilhados[pair_id] = {
             "entrada_total_brl": entrada_total_brl,
             "prejuizo_alocado_brl": prejuizo_alocado_brl,
+            "banca": banca,
             "resultados": {},
             "pre_stop_reiniciar": False,
         }
-        for banca in BANCAS:
-            estado_frentes[banca].update({
-                "ocupada": True, "ativo": ativo,
-                "direcao": direcao_inicial_banca(banca, direcao_sinal), "score": score,
-                "timeframe": timeframe, "expiracao": expiracao,
-                "pair_id": pair_id,
-                "entrada_compartilhada_total_brl": entrada_total_brl,
-            })
+        estado_frentes[banca].update({
+            "ocupada": True,
+            "ativo": ativo,
+            "direcao": direcao_sinal,
+            "score": score,
+            "timeframe": timeframe,
+            "expiracao": expiracao,
+            "pair_id": pair_id,
+            "entrada_compartilhada_total_brl": entrada_total_brl,
+        })
         ativos_em_uso.add(ativo)
+
     if stop_win_reiniciado:
         log.warning(
-            "STOP WIN CONJUNTO | lucro_par=R$ %.2f | meta=R$ %.2f | "
-            "tres_bancas_reiniciadas_juntas=true | entrada_por_banca=R$ %.2f | gales_max=%s | multiplicador=x%.1f",
-            lucro_par_stop_win_brl, STOP_WIN_BRL, entrada_compartilhada_total_brl / len(BANCAS), MAX_GALES, MULTIPLICADOR_GALE,
+            "STOP WIN CONJUNTO | lucro=R$ %.2f | meta=R$ %.2f | "
+            "tres_bancas_liberadas=true | proxima_base_por_banca=R$ %.2f | "
+            "gales_max=%s | multiplicador=x%.1f",
+            lucro_stop_win_brl, STOP_WIN_BRL,
+            entrada_compartilhada_total_brl / len(BANCAS),
+            MAX_GALES, MULTIPLICADOR_GALE,
         )
         telegram(
             "🏁 STOP-WIN CONJUNTO ATINGIDO\n"
-            f"Lucro líquido combinado: R$ {lucro_par_stop_win_brl:.2f} (meta R$ {STOP_WIN_BRL:.2f}). "
-            f"As três bancas reiniciaram juntas pela base de 1% do saldo (mínimo R$ 2) mais a dívida compartilhada rateada. "
-            f"com até {MAX_GALES} gales x{MULTIPLICADOR_GALE:.0f} e recuperação compartilhada pela dívida; sem pré-stop loss. "
+            f"Lucro líquido combinado: R$ {lucro_stop_win_brl:.2f} (meta R$ {STOP_WIN_BRL:.2f}). "
+            f"As três bancas foram reiniciadas e seguem recebendo sinais reais independentes, "
+            f"com base de 1% do saldo (mínimo R$ 2) mais a dívida compartilhada rateada, "
+            f"até {MAX_GALES} gales x{MULTIPLICADOR_GALE:.0f} na direção do sinal. "
             "IQ Option PRACTICE"
         )
-    return tuple(BANCAS)
-
-
+    return banca
 def disparar_sinal(ativo, direcao, score, timeframe, expiracao):
-    """Inicia as três bancas no mesmo ativo e vencimento."""
+    """Envia um sinal real aprovado para uma única banca livre."""
     ativo = str(ativo).strip().upper()
     direcao_sinal = str(direcao).strip().lower()
     log.info(
-        "SINAL APROVADO | ativo=%s | direcao_sinal=%s | M%s | expiracao=%s | score=%s",
+        "SINAL REAL APROVADO | ativo=%s | direcao=%s | M%s | expiracao=%s | score=%s",
         ativo, direcao_sinal, timeframe, expiracao, score
     )
-    bancas = reservar_bancas_sinal_pareado(ativo, direcao_sinal, score, timeframe, expiracao)
-    if bancas is None:
+    banca = reservar_banca_sinal(ativo, direcao_sinal, score, timeframe, expiracao)
+    if banca is None:
         return False
-    iniciadas = []
+
+    with estado_lock:
+        entrada_total_referencia_brl = estado_frentes[banca]["entrada_compartilhada_total_brl"]
+
     try:
-        for banca in bancas:
-            direcao_banca = direcao_inicial_banca(banca, direcao_sinal)
-            thread = threading.Thread(
-                target=ciclo,
-                args=(banca, ativo, direcao_banca, score, timeframe, expiracao),
-                daemon=True,
-                name=f"operacao-{banca}-{ativo}-M{timeframe}",
-            )
-            thread.start()
-            iniciadas.append(banca)
+        thread = threading.Thread(
+            target=ciclo,
+            args=(banca, ativo, direcao_sinal, score, timeframe, expiracao),
+            daemon=True,
+            name=f"operacao-{banca}-{ativo}-M{timeframe}",
+        )
+        thread.start()
         log.info(
-            "SINAL TRIPLO INICIADO | ativo=%s | M%s | bancas=%s | direcoes=CALL,PUT,SINAL_ALTERNADO | "
-            "entrada_total=R$ %.2f | entrada_por_banca=R$ %.2f | score=%s",
-            ativo, timeframe, ",".join(bancas), entrada_compartilhada_total_brl,
-            entrada_compartilhada_total_brl / len(BANCAS), score
+            "SINAL REAL DISTRIBUIDO | banca=%s | ativo=%s | direcao=%s | M%s | "
+            "entrada_total_referencia=R$ %.2f | base_por_banca=R$ %.2f | "
+            "gales=ate_%s_x%.1f_mesma_direcao | score=%s",
+            banca, ativo, direcao_sinal, timeframe,
+            entrada_total_referencia_brl,
+            entrada_total_referencia_brl / len(BANCAS),
+            MAX_GALES, MULTIPLICADOR_GALE, score,
         )
         return True
     except Exception as erro:
-        log.error("SINAL PAREADO PARCIAL | ativo=%s | iniciadas=%s | tipo=%s",
-                  ativo, ",".join(iniciadas), type(erro).__name__)
-        for banca in bancas:
-            if banca not in iniciadas:
-                liberar_banca(banca, ativo)
-        return bool(iniciadas)
-
-
-# ============================================================
-# SCANNER DE TIMEFRAME
-# ============================================================
-
+        log.error(
+            "SINAL REAL SEM THREAD | banca=%s | ativo=%s | tipo=%s",
+            banca, ativo, type(erro).__name__,
+        )
+        liberar_banca(banca, ativo)
+        return False
 def scanner_timeframe(
     timeframe
 ):
@@ -3732,7 +3744,7 @@ log.info(
 log.info("ENTRADA COMPARTILHADA = base total R$ %.2f | R$ %.2f por banca | sequência 0..G%s x%.1f", entrada_compartilhada_total_brl, entrada_compartilhada_total_brl / len(BANCAS), MAX_GALES, MULTIPLICADOR_GALE)
 
 log.info(
-    "GERENCIAMENTO | 3 bancas (CALL fixa, PUT fixa, sinal alternado) | entrada R$ %.2f por banca (total R$ %.2f) | "
+    "GERENCIAMENTO | 3 bancas com sinais reais independentes | entrada R$ %.2f por banca (referência total R$ %.2f) | "
     "até %s gales x%.1f; G2 loss encerra sequência | pré-stop desativado | "
     "stop-win conjunto R$ %.2f, reinicia as três juntas | TIMEFRAMES: %s",
     entrada_compartilhada_total_brl / len(BANCAS), entrada_compartilhada_total_brl,
@@ -3747,7 +3759,7 @@ log.info(
 )
 
 log.info(
-    "DISTRIBUIÇÃO = CALL fixa, PUT fixa e BANCA SINAL alternada; stop-win conjunto R$ %.2f",
+    "DISTRIBUIÇÃO = sinais reais independentes nas três bancas, gales na direção original; stop-win conjunto R$ %.2f",
     STOP_WIN_BRL,
 )
 

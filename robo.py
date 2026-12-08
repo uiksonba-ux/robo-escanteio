@@ -179,7 +179,7 @@ ENTRADA_MINIMA = 2.00
 MULTIPLICADOR_GALE = 2.0
 MULTIPLICADORES_POR_GALES = {nivel: 2.0 for nivel in range(3)}
 
-# Banca principal de R$ 2; a partir de R$ 10 de dívida, cinco bancas recuperam.
+# Duas bancas de R$ 2 no mesmo ativo, uma CALL e outra PUT; dívida dividida igualmente.
 RECUPERACAO_ATE_WIN = False
 GALES_INICIAIS = 2
 GALES_MINIMOS = 2
@@ -205,7 +205,7 @@ pares_compartilhados = {}
 META_LUCRO_BRL = 0.00
 META_LUCRO_OPERACAO_BRL = 0.00
 STOP_WIN_BRL = 10.00
-LIMIAR_RECUPERACAO_COMPARTILHADA_CENTAVOS = 1
+LIMIAR_RECUPERACAO_COMPARTILHADA_CENTAVOS = 0
 ENTRADA_MINIMA_RECUPERACAO_BRL = 2.00
 
 
@@ -681,15 +681,15 @@ def conectar():
             "🧪 Corretora: IQ Option | Conta: PRACTICE confirmada\n"
             f"💰 Saldo PRACTICE: {saldo:.2f} {moeda}\n"
             f"💵 Entrada principal: R$ {ENTRADA_BASE_BRL:.2f} ({entrada:.2f} {moeda})\n"
-            "🏦 Uma banca principal e cinco bancas de recuperação compartilhada\n"
+            "🏦 Duas bancas pareadas: uma CALL e uma PUT no mesmo ativo\n"
             f"⏱ {' · '.join(f'M{tf}' for tf in sorted(TIMEFRAMES))} | Opções digitais CALL/PUT\n"
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
             "🛡 Pré-stop loss desativado\n"
-            f"📈 Principal: R$ {ENTRADA_BASE_BRL:.2f} e {GALES_INICIAIS} gales x{MULTIPLICADOR_GALE:.0f}.\n"
-            "📉 A partir de R$ 10 de dívida: cinco bancas dividem a recuperação, mínimo R$ 2 cada.\n"
-            "⏸ Abaixo de R$ 10, não abre novas recuperações; as abertas terminam e volta à principal.\n"
-            "🔁 Wins líquidos abatem a dívida; losses líquidos somam. Quitada, volta à principal.\n"
-            f"🏁 Stop-win: R$ {STOP_WIN_BRL:.2f}; a banca reinicia junto\n"
+            f"📈 Entrada: R$ {ENTRADA_BASE_BRL:.2f} por banca e {GALES_INICIAIS} gales x{MULTIPLICADOR_GALE:.0f}.\n"
+            "↔️ Uma banca opera CALL e a outra PUT; ambas entram no mesmo sinal.\n"
+            "🔁 Dívida compartilhada dividida 50% para cada banca; wins líquidos abatem e losses líquidos somam.\n"
+            
+            f"🏁 Stop-win: R$ {STOP_WIN_BRL:.2f} depois de quitar a dívida; reinicia as duas bancas\n"
             "⏳ Aguardar o vencimento do contrato para liquidar"
         )
         return True
@@ -3624,8 +3624,7 @@ log.info(
 log.info("ENTRADA INICIAL = R$ %.2f | gales iniciais=%s | multiplicador=x%.1f", entrada_base_atual_brl, GALES_INICIAIS, MULTIPLICADOR_GALE)
 
 log.info(
-    "GERENCIAMENTO | duas bancas CALL/PUT | entrada-base R$ %.2f cada | começa com %s gales; "
-    "win: −R$ 1 e −1 gale; loss: +R$ 2 e +2 gales | gales sem teto x%.1f | "
+    "GERENCIAMENTO | duas bancas CALL/PUT | entrada-base R$ %.2f cada | %s gales x%.1f | "
     "recuperação compartilhada 50%% por banca | stop-win R$ %.2f reinicia as duas | TIMEFRAMES: %s",
     ENTRADA_BASE_BRL, GALES_INICIAIS, MULTIPLICADOR_GALE, STOP_WIN_BRL,
     " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))

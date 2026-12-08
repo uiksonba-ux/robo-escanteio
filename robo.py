@@ -327,6 +327,11 @@ TIMEFRAMES = {
 # BANCAS
 # ============================================================
 
+BANCAS = ["BANCA 1", "BANCA 2", "BANCA 3", "BANCA 4"]
+BANCA_PRINCIPAL = BANCAS[0]
+BANCAS_RECUPERACAO = BANCAS[1:]
+
+
 def direcao_inicial_banca(banca, direcao_sinal):
     """Cada banca segue o sinal real aprovado pelo scanner."""
     del banca

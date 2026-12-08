@@ -666,8 +666,8 @@ def conectar():
             entrada_compartilhada_total_brl = obter_entrada_compartilhada_base_brl(saldo, nova)
             entrada_compartilhada_inicializada = True
             log.info(
-                "ENTRADA BASE INICIAL | R$ %.2f por banca | total_par=R$ %.2f",
-                entrada_compartilhada_total_brl / len(BANCAS), entrada_compartilhada_total_brl,
+                "ENTRADA PRINCIPAL INICIAL | banca=%s | base=R$ %.2f | gales=%s x%.1f",
+                BANCA_PRINCIPAL, ENTRADA_BASE_BRL, GALES_INICIAIS, MULTIPLICADOR_GALE,
             )
         entrada = obter_entrada_base(saldo)
         moeda = nova.currency
@@ -2777,7 +2777,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
         gales = int(contexto.get("gales", GALES_INICIAIS))
         log.info(
             "GESTAO | banca=%s | operação=%s | entrada_base=R$ %.2f | gales_na_sequencia=%s | "
-            "multiplicador=x%.1f | progressao_por_resultado_liquido | recuperacao=desativada | conta=PRACTICE",
+            "multiplicador=x%.1f | gales_fixos=2 | recuperacao_compartilhada | conta=PRACTICE",
             banca, contexto["numero"], float(contexto["entrada_brl"]),
             gales, MULTIPLICADOR_GALE,
         )
@@ -2807,7 +2807,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
             f"📈 Análise M{timeframe_analise} / Digital M{expiracao}\n"
             f"🔥 Score: {score}/100\n"
             f"💵 Entrada inicial: R$ {contexto['entrada_brl']:.2f}\n"
-            f"🔄 Até {gales} gales x{MULTIPLICADOR_GALE:.0f} nesta sequência; sem teto para as próximas\n"
+            f"🔄 Até {gales} gales x{MULTIPLICADOR_GALE:.0f} nesta sequência\n"
             "🔁 Gales na direção do sinal real.\n"
             "📊 O resultado líquido de cada sequência atualiza a dívida compartilhada.\n"
             "🛡 Pré-stop loss desativado; a ordem só é enviada se couber no saldo PRACTICE.\n"
@@ -2894,7 +2894,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
 
 
 def reservar_banca_sinal(ativo, direcao_sinal, score, timeframe, expiracao):
-    """Reserva a única banca para um sinal real aprovado."""
+    """Reserva uma banca elegível para um sinal real aprovado."""
     global entrada_compartilhada_total_brl, lucro_liquido_pareado_centavos
     global stop_win_pareado_pendente, entrada_base_atual_brl
     ativo = str(ativo).strip().upper()
@@ -3005,7 +3005,7 @@ def reservar_banca_sinal(ativo, direcao_sinal, score, timeframe, expiracao):
         )
     return banca
 def disparar_sinal(ativo, direcao, score, timeframe, expiracao):
-    """Envia um sinal real aprovado para uma única banca livre."""
+    """Envia um sinal real aprovado para uma banca livre no modo atual."""
     ativo = str(ativo).strip().upper()
     direcao_sinal = str(direcao).strip().lower()
     log.info(

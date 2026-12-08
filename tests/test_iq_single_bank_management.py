@@ -18,8 +18,6 @@ class IQPracticeSharedRecoveryManagementTests(unittest.TestCase):
         robo.divida_recuperacao_compartilhada_centavos = 0
         robo.modo_recuperacao_compartilhada = False
         robo.recuperacoes_em_curso.clear()
-        robo.operacoes_ativas.clear()
-        robo.ordens_pendentes.clear()
         for dados in robo.estado_frentes.values():
             dados.update({
                 "ocupada": False,

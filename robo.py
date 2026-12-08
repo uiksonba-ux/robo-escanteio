@@ -2520,8 +2520,6 @@ def confirmar_ordem_gerida(banca, ativo, nivel, valor, order_id, contexto):
                                       "nivel": contexto["ultimo_nivel"]}
         estado_frentes[banca].update(order_id=order_id, entrada_atual=contexto["entrada"],
                                      gale_atual=nivel,
-                                     gale_progression_level=nivel,
-                                     gales_reativos=nivel,
                                      ciclo_gestao=contexto["numero"],
                                      em_recuperacao=contexto["prejuizo_alocado"] > 0)
         if contexto["prejuizo_alocado"] > 0:

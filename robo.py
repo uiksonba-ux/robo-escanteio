@@ -284,8 +284,8 @@ def obter_entrada_base_brl(saldo=None, cliente=None):
 
 
 def obter_entrada_compartilhada_base_brl(saldo=None, cliente=None):
-    """Retorna a entrada-base da banca única."""
-    return round(obter_entrada_base_brl(saldo, cliente) * len(BANCAS), 2)
+    """Retorna a entrada-base total da estratégia, sem multiplicar pelo número de bancas."""
+    return round(obter_entrada_base_brl(saldo, cliente), 2)
 
 
 def obter_entrada_base(saldo=None, banca=None):

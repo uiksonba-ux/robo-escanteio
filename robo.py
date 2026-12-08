@@ -179,7 +179,7 @@ ENTRADA_MINIMA = 2.00
 MULTIPLICADOR_GALE = 2.0
 MULTIPLICADORES_POR_GALES = {nivel: 2.0 for nivel in range(3)}
 
-# Banca principal fixa em R$ 10; com dívida de R$ 9, entram três bancas de recuperação.
+# Banca principal de R$ 2; a partir de R$ 10 de dívida, cinco bancas recuperam.
 RECUPERACAO_ATE_WIN = False
 GALES_INICIAIS = 2
 GALES_MINIMOS = 2
@@ -190,9 +190,9 @@ RECUPERACAO_PERCENTUAL = 0.0
 PRE_STOP_LOSS_PERCENTUAL = Decimal("0")
 PORTFOLIO_EXPIRY_GRACE_SECONDS = 300
 
-QTD_BANCAS = 4
-ENTRADA_BASE_BRL = 10.00
-ENTRADA_COMPARTILHADA_INICIAL_BRL = 10.00
+QTD_BANCAS = 6
+ENTRADA_BASE_BRL = 2.00
+ENTRADA_COMPARTILHADA_INICIAL_BRL = 2.00
 ENTRADA_PERCENTUAL = 0.0
 entrada_compartilhada_total_brl = ENTRADA_COMPARTILHADA_INICIAL_BRL
 entrada_base_atual_brl = ENTRADA_BASE_BRL
@@ -205,7 +205,7 @@ pares_compartilhados = {}
 META_LUCRO_BRL = 0.00
 META_LUCRO_OPERACAO_BRL = 0.00
 STOP_WIN_BRL = 10.00
-LIMIAR_RECUPERACAO_COMPARTILHADA_CENTAVOS = 900
+LIMIAR_RECUPERACAO_COMPARTILHADA_CENTAVOS = 1000
 ENTRADA_MINIMA_RECUPERACAO_BRL = 2.00
 
 
@@ -327,7 +327,7 @@ TIMEFRAMES = {
 # BANCAS
 # ============================================================
 
-BANCAS = ["BANCA 1", "BANCA 2", "BANCA 3", "BANCA 4"]
+BANCAS = ["BANCA 1", "BANCA 2", "BANCA 3", "BANCA 4", "BANCA 5", "BANCA 6"]
 BANCA_PRINCIPAL = BANCAS[0]
 BANCAS_RECUPERACAO = BANCAS[1:]
 
@@ -686,12 +686,13 @@ def conectar():
             "🧪 Corretora: IQ Option | Conta: PRACTICE confirmada\n"
             f"💰 Saldo PRACTICE: {saldo:.2f} {moeda}\n"
             f"💵 Entrada principal: R$ {ENTRADA_BASE_BRL:.2f} ({entrada:.2f} {moeda})\n"
-            "🏦 Uma banca principal e três bancas de recuperação compartilhada\n"
+            "🏦 Uma banca principal e cinco bancas de recuperação compartilhada\n"
             f"⏱ {' · '.join(f'M{tf}' for tf in sorted(TIMEFRAMES))} | Opções digitais CALL/PUT\n"
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
             "🛡 Pré-stop loss desativado\n"
             f"📈 Principal: R$ {ENTRADA_BASE_BRL:.2f} e {GALES_INICIAIS} gales x{MULTIPLICADOR_GALE:.0f}.\n"
-            "📉 A partir de R$ 9 de dívida: três bancas dividem a recuperação, mínimo R$ 2 cada.\n"
+            "📉 A partir de R$ 10 de dívida: cinco bancas dividem a recuperação, mínimo R$ 2 cada.\n"
+            "⏸ Abaixo de R$ 10, não abre novas recuperações; as abertas terminam e volta à principal.\n"
             "🔁 Wins líquidos abatem a dívida; losses líquidos somam. Quitada, volta à principal.\n"
             f"🏁 Stop-win: R$ {STOP_WIN_BRL:.2f}; a banca reinicia junto\n"
             "⏳ Aguardar o vencimento do contrato para liquidar"
@@ -2065,7 +2066,7 @@ def em_centavos(valor):
 
 
 def recuperacao_compartilhada_por_banca_locked():
-    """Divide em centavos a dívida entre as três bancas de recuperação."""
+    """Divide em centavos a dívida entre as cinco bancas de recuperação."""
     divida = max(0, int(divida_recuperacao_compartilhada_centavos))
     parcela, resto = divmod(divida, len(BANCAS_RECUPERACAO))
     resultado = {banca: 0.0 for banca in BANCAS}
@@ -2074,36 +2075,45 @@ def recuperacao_compartilhada_por_banca_locked():
     return resultado
 
 
+def bancas_recuperacao_ocupadas_locked():
+    """Lista bancas de recuperação que ainda têm uma operação pendente."""
+    return [
+        banca for banca in BANCAS_RECUPERACAO
+        if estado_frentes[banca]["ocupada"]
+        or banca in operacoes_ativas
+        or estado_frentes[banca]["envio_indeterminado"]
+        or any(ordem["banca"] == banca for ordem in ordens_pendentes.values())
+    ]
+
+
 def atualizar_modo_recuperacao_locked():
-    """Ativa em R$ 9 e sai só após quitar a dívida e liberar as três bancas."""
+    """Ativa as cinco bancas a R$ 10 e desativa novas entradas quando a dívida cai abaixo."""
     global modo_recuperacao_compartilhada, stop_win_pareado_pendente
-    if divida_recuperacao_compartilhada_centavos >= LIMIAR_RECUPERACAO_COMPARTILHADA_CENTAVOS:
-        modo_recuperacao_compartilhada = True
-    if modo_recuperacao_compartilhada and divida_recuperacao_compartilhada_centavos <= 0:
-        em_uso = any(
-            estado_frentes[b]["ocupada"] or b in operacoes_ativas
-            or estado_frentes[b]["envio_indeterminado"]
-            or any(ordem["banca"] == b for ordem in ordens_pendentes.values())
-            for b in BANCAS_RECUPERACAO
-        )
-        if not em_uso:
-            modo_recuperacao_compartilhada = False
+    modo_recuperacao_compartilhada = (
+        divida_recuperacao_compartilhada_centavos
+        >= LIMIAR_RECUPERACAO_COMPARTILHADA_CENTAVOS
+    )
+    em_uso = bancas_recuperacao_ocupadas_locked()
     if modo_recuperacao_compartilhada:
         recuperacoes_em_curso.update(BANCAS_RECUPERACAO)
+    elif em_uso:
+        recuperacoes_em_curso.intersection_update(em_uso)
+        recuperacoes_em_curso.update(em_uso)
     else:
         recuperacoes_em_curso.clear()
-    if (not modo_recuperacao_compartilhada
+    if (not modo_recuperacao_compartilhada and not em_uso
             and divida_recuperacao_compartilhada_centavos == 0
             and lucro_liquido_pareado_centavos >= em_centavos(STOP_WIN_BRL)):
         stop_win_pareado_pendente = True
 
 
 def bancas_ativas_locked():
-    """Seleciona a banca principal ou as três bancas de recuperação."""
-    if divida_recuperacao_compartilhada_centavos >= LIMIAR_RECUPERACAO_COMPARTILHADA_CENTAVOS:
-        atualizar_modo_recuperacao_locked()
+    """Ativa cinco bancas a partir de R$ 10; abaixo disso, aguarda as operações abertas."""
+    atualizar_modo_recuperacao_locked()
     if modo_recuperacao_compartilhada:
-        return [] if divida_recuperacao_compartilhada_centavos <= 0 else list(BANCAS_RECUPERACAO)
+        return list(BANCAS_RECUPERACAO)
+    if bancas_recuperacao_ocupadas_locked():
+        return []
     return [BANCA_PRINCIPAL]
 
 
@@ -2323,7 +2333,7 @@ def snapshot_gestao_global():
             "recuperacoes_em_curso": sorted(recuperacoes_em_curso),
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": f"Entrada principal R$ {ENTRADA_BASE_BRL:.2f}, até {GALES_INICIAIS} gales x{MULTIPLICADOR_GALE:.0f}. Com dívida de R$ 9 ou mais, três bancas dividem a recuperação; piso de R$ {ENTRADA_MINIMA_RECUPERACAO_BRL:.2f} por banca.",
+            "regra_gales": f"Entrada principal R$ {ENTRADA_BASE_BRL:.2f}, até {GALES_INICIAIS} gales x{MULTIPLICADOR_GALE:.0f}. Com dívida de R$ 10 ou mais, cinco bancas dividem a recuperação; piso de R$ {ENTRADA_MINIMA_RECUPERACAO_BRL:.2f} por banca.",
             "gales_sem_limite": False,
             "max_gales_por_banca": MAX_GALES,
             "multiplicador_gale": MULTIPLICADOR_GALE,
@@ -2354,8 +2364,8 @@ def snapshot_gestao_global():
             "envios_indeterminados": [dict(item) for item in envios_indeterminados.values()],
             "envios_indeterminados_count": len(envios_indeterminados),
             "ordens_pendentes": len(ordens_pendentes),
-            "ciclos": "até quitar dívida e reiniciar ao atingir stop-win",
-            "regra_recuperacao": "Loss líquido soma à dívida; win líquido desconta; ativação a partir de R$ 9.",
+            "ciclos": "recuperação ativa a partir de R$ 10; abaixo, encerra abertas e retorna à principal",
+            "regra_recuperacao": "Loss líquido soma à dívida; win líquido desconta; ativação a partir de R$ 10; abaixo de R$ 10, interrompe novas entradas de recuperação.",
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
         }

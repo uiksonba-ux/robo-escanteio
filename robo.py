@@ -2271,45 +2271,60 @@ def snapshot_gestao_global():
             banca: taxa_banca_real(banca)
             for banca in BANCAS
         }
-        prejuizo_por_banca = recuperacao_compartilhada_por_banca_locked()
-        maior_gale_atual = int(estado_frentes[BANCAS[0]]["gale_progression_level"])
-        gales_da_proxima_sequencia = maior_gale_atual
+        parcelas = recuperacao_compartilhada_por_banca_locked()
+        gales = GALES_INICIAIS
+        valor_por_gale = {
+            nivel: round(ENTRADA_BASE_BRL * (MULTIPLICADOR_GALE ** nivel), 2)
+            for nivel in range(gales + 1)
+        }
         return {
             "entrada_base": obter_entrada_base(),
-            "entrada_total_compartilhada_brl": entrada_compartilhada_total_brl,
-            "entrada_por_banca_brl": round(entrada_compartilhada_total_brl / len(BANCAS), 2),
+            "entrada_total_compartilhada_brl": round(
+                sum(max(ENTRADA_MINIMA_RECUPERACAO_BRL, parcelas[b])
+                    for b in BANCAS_RECUPERACAO), 2
+            ) if modo_recuperacao_compartilhada else ENTRADA_BASE_BRL,
+            "entrada_por_banca_brl": ENTRADA_BASE_BRL,
+            "entradas_por_banca_brl": {
+                BANCA_PRINCIPAL: ENTRADA_BASE_BRL,
+                **{
+                    b: max(ENTRADA_MINIMA_RECUPERACAO_BRL, parcelas[b])
+                    for b in BANCAS_RECUPERACAO
+                },
+            },
             "entrada_base_usd": None,
-            "entrada_base_brl": obter_entrada_base(),
+            "entrada_base_brl": ENTRADA_BASE_BRL,
             "entrada_minima_brl": ENTRADA_MINIMA,
             "moeda_entrada": getattr(api, "currency", "BRL"),
             "meta_lucro_brl": META_LUCRO_BRL,
             "stop_win_brl": STOP_WIN_BRL,
             "stop_win_conta": obter_stop_win_conta(),
-            "regra_stop_win": f"Ao atingir R$ {STOP_WIN_BRL:.2f} de lucro líquido, a banca encerra e reinicia.",
+            "regra_stop_win": f"Ao atingir R$ {STOP_WIN_BRL:.2f} de lucro líquido e quitar a dívida, a estratégia reinicia.",
             "entrada_percentual": 0,
             "lucro_liquido_pareado_brl": lucro_liquido_pareado_centavos / 100,
             "stop_win_pareado_pendente": stop_win_pareado_pendente,
             "entrada_minima": ENTRADA_MINIMA,
             "saldo_practice_referencia": ultimo_saldo_demo,
             "resultado_liquido_global": resultado_global_centavos / 100,
-            "prejuizo_global": 0,
+            "prejuizo_global": divida_recuperacao_compartilhada_centavos / 100,
             "prejuizo_neto_por_banca": {
                 banca: estado_frentes[banca]["prejuizo_acumulado"]
                 for banca in BANCAS
             },
-            "recuperacao_pendente_global": 0,
-            "divida_recuperacao_compartilhada_brl": 0,
-            "recuperacao_pendente_por_banca": {banca: 0.0 for banca in BANCAS},
+            "recuperacao_pendente_global": divida_recuperacao_compartilhada_centavos / 100,
+            "divida_recuperacao_compartilhada_brl": divida_recuperacao_compartilhada_centavos / 100,
+            "modo_recuperacao_compartilhada": modo_recuperacao_compartilhada,
+            "limiar_ativacao_recuperacao_brl": LIMIAR_RECUPERACAO_COMPARTILHADA_CENTAVOS / 100,
+            "recuperacao_pendente_por_banca": parcelas,
             "recuperacoes_em_curso": sorted(recuperacoes_em_curso),
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "Uma banca; começa em R$ 2 e 2 gales x2. No resultado líquido de cada sequência, win: −R$ 1 e −1 gale (mínimo 0); loss: +R$ 2 e +2 gales; sem teto de gales; sem recuperação.",
-            "gales_sem_limite": True,
-            "max_gales_por_banca": None,
+            "regra_gales": f"Entrada principal R$ {ENTRADA_BASE_BRL:.2f}, até {GALES_INICIAIS} gales x{MULTIPLICADOR_GALE:.0f}. Com dívida de R$ 9 ou mais, três bancas dividem a recuperação; piso de R$ {ENTRADA_MINIMA_RECUPERACAO_BRL:.2f} por banca.",
+            "gales_sem_limite": False,
+            "max_gales_por_banca": MAX_GALES,
             "multiplicador_gale": MULTIPLICADOR_GALE,
-            "direcao_por_banca": {banca: "segue o sinal real; os gales mantêm a direção" for banca in BANCAS},
+            "direcao_por_banca": {b: "segue o sinal real; os gales mantêm a direção" for b in BANCAS},
             "recuperacao_por_dobra": False,
-            "recuperacao_compartilhada": False,
+            "recuperacao_compartilhada": True,
             "recuperacao_percentual": RECUPERACAO_PERCENTUAL,
             "pre_stop_loss_brl": obter_limite_pre_stop_loss_brl(),
             "assertividade_global": taxa_global_janela_real(),
@@ -2317,42 +2332,28 @@ def snapshot_gestao_global():
             "losses_ciclo_assertividade": placar_global_janela_real()[1],
             "sinais_encerrados_no_ciclo_assertividade": sinais_fechados_janela_global,
             "limite_reset_assertividade_global": 100,
-
-            "gales_proximos": estado_frentes[BANCAS[0]]["gale_progression_level"],
+            "gales_proximos": gales,
             "assertividade_por_banca": assertividade_por_banca,
-            "gales_por_banca": {
-                banca: estado_frentes[banca]["gale_progression_level"]
-                for banca in BANCAS
-            },
+            "gales_por_banca": {b: GALES_INICIAIS for b in BANCAS},
             "gale_atual_por_banca": {
-                banca: estado_frentes[banca]["gale_progression_level"]
-                for banca in BANCAS
+                b: estado_frentes[b]["gale_progression_level"] for b in BANCAS
             },
-            "prejuizo_por_banca": prejuizo_por_banca,
-            "sequencia_gales": list(range(gales_da_proxima_sequencia + 1)),
-            "entradas_por_gale": {
-                nivel: round(obter_entrada_base() * (MULTIPLICADOR_GALE ** nivel), 2)
-                for nivel in range(gales_da_proxima_sequencia + 1)
-            },
-            "multiplicador_gale": MULTIPLICADOR_GALE,
-            "pre_stop_loss_brl": obter_limite_pre_stop_loss_brl(),
+            "prejuizo_por_banca": parcelas,
+            "sequencia_gales": list(range(gales + 1)),
+            "entradas_por_gale": valor_por_gale,
             "pre_stop_loss_conta": obter_limite_pre_stop_loss_conta(),
             "pre_stop_loss_percentual": float(PRE_STOP_LOSS_PERCENTUAL * 100),
-            "regra_pre_stop_loss": (
-                "Desativado: não há pré-stop loss configurado."
-            ),
+            "regra_pre_stop_loss": "Desativado: não há pré-stop loss configurado.",
             "multiplicadores_por_gales": {str(nivel): valor for nivel, valor in MULTIPLICADORES_POR_GALES.items()},
-            "recuperacao_percentual": RECUPERACAO_PERCENTUAL,
             "envio_indeterminado": dict(next(iter(envios_indeterminados.values()))) if envios_indeterminados else None,
             "envios_indeterminados": [dict(item) for item in envios_indeterminados.values()],
             "envios_indeterminados_count": len(envios_indeterminados),
             "ordens_pendentes": len(ordens_pendentes),
-            "ciclos": "ilimitados",
-            "regra_recuperacao": "Sem recuperação; a entrada e a quantidade de gales mudam conforme o resultado líquido da sequência.",
+            "ciclos": "até quitar dívida e reiniciar ao atingir stop-win",
+            "regra_recuperacao": "Loss líquido soma à dívida; win líquido desconta; ativação a partir de R$ 9.",
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
         }
-
 
 def marcar_envio_indeterminado(banca, ativo, nivel, valor, motivo):
     """Isola a banca e o ativo até confirmar se a ordem foi aceita."""
@@ -2734,6 +2735,7 @@ def liberar_banca(banca, ativo):
                      pair_id=None, entrada_compartilhada_total_brl=entrada_compartilhada_total_brl)
         if not any(item["ocupada"] and item["ativo"] == ativo for item in estado_frentes.values()):
             ativos_em_uso.discard(ativo)
+        atualizar_modo_recuperacao_locked()
         return True
 
 

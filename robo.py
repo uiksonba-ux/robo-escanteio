@@ -2635,6 +2635,10 @@ def registrar_resultado_entrada_compartilhada(pair_id, banca, resultado_centavos
                 0, divida_anterior - resultado_centavos_brl
             )
             atualizar_modo_recuperacao_locked()
+            parcelas = recuperacao_compartilhada_por_banca_locked()
+            for nome_banca in BANCAS:
+                estado_frentes[nome_banca]["recuperacao_pendente"] = parcelas[nome_banca]
+                estado_frentes[nome_banca]["em_recuperacao"] = modo_recuperacao_compartilhada
         except Exception as erro:
             log.error("RESULTADO SEM CONVERSAO | sinal=%s | banca=%s | tipo=%s",
                       pair_id, banca, type(erro).__name__)
@@ -2712,7 +2716,7 @@ def finalizar_operacao_global(banca):
             registrar_operacao_fechada_assertividade(banca)
 
         operacoes_ativas.pop(banca)
-        estado_frentes[banca]["em_recuperacao"] = divida_recuperacao_compartilhada_centavos > 0
+        estado_frentes[banca]["em_recuperacao"] = modo_recuperacao_compartilhada
         if estado_frentes[banca]["em_recuperacao"]:
             recuperacoes_em_curso.add(banca)
         else:
@@ -2897,6 +2901,7 @@ def reservar_banca_sinal(ativo, direcao_sinal, score, timeframe, expiracao):
     """Reserva uma banca elegível para um sinal real aprovado."""
     global entrada_compartilhada_total_brl, lucro_liquido_pareado_centavos
     global stop_win_pareado_pendente, entrada_base_atual_brl
+    global divida_recuperacao_compartilhada_centavos, modo_recuperacao_compartilhada
     ativo = str(ativo).strip().upper()
     direcao_sinal = str(direcao_sinal).strip().lower()
     if not ativo or direcao_sinal not in {"call", "put"}:
@@ -2933,6 +2938,7 @@ def reservar_banca_sinal(ativo, direcao_sinal, score, timeframe, expiracao):
             entrada_compartilhada_total_brl = ENTRADA_BASE_BRL
             divida_recuperacao_compartilhada_centavos = 0
             modo_recuperacao_compartilhada = False
+            recuperacoes_em_curso.clear()
             lucro_liquido_pareado_centavos = 0
             stop_win_pareado_pendente = False
             stop_win_reiniciado = True

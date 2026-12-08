@@ -2322,7 +2322,7 @@ def marcar_envio_indeterminado(banca, ativo, nivel, valor, motivo):
         envios_indeterminados[banca] = {"banca": banca, "ativo": ativo, "nivel": nivel,
                                         "valor": valor, "motivo": str(motivo)}
         estado_frentes[banca]["envio_indeterminado"] = True
-    log.error("ENVIO INDETERMINADO | %s | esta banca e este ativo isolados; demais bancas continuam", banca)
+    log.error("ENVIO INDETERMINADO | %s | esta perna do par e o ativo ficam reservados até conciliação", banca)
 
 
 def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
@@ -2334,8 +2334,7 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
             if banca in envios_indeterminados:
                 log.warning("SINAL BLOQUEADO | banca=%s | ativo=%s | motivo=envio_indeterminado", banca, ativo)
                 return False, "banca_com_envio_indeterminado", contexto
-            # Um envio incerto isola somente sua própria banca. As demais continuam
-            # operando com sinais distintos e reservas independentes.
+            # A outra perna do par permanece reservada até também encerrar.
             if any(o["banca"] == banca for o in ordens_pendentes.values()):
                 log.warning("SINAL BLOQUEADO | banca=%s | ativo=%s | motivo=ordem_ja_pendente", banca, ativo)
                 return False, "ordem_ja_pendente", contexto

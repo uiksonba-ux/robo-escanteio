@@ -4,6 +4,7 @@ import math
 import logging
 import threading
 import hmac
+from collections import deque
 import requests
 from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP, ROUND_UP
 
@@ -18,7 +19,7 @@ from iq_option_client import IQOptionClient
 # VERSÃO
 # ============================================================
 
-VERSAO = "BASKARAIDO-IQ-PRACTICE-ONEBANK-ENTRY2-START0-LOSSPLUS2-WINMINUS1-GALE-X3-STOPWIN10"
+VERSAO = "BASKARAIDO-IQ-PRACTICE-10BANK-ENTRY2-GALE2-X3-NO-RECOVERY-ADAPTIVE3FILTERS"
 
 app = Flask(__name__)
 
@@ -179,18 +180,18 @@ ENTRADA_MINIMA = 2.00
 MULTIPLICADOR_GALE = 3.0
 MULTIPLICADORES_POR_GALES = {nivel: 3.0 for nivel in range(3)}
 
-# Uma banca de R$ 2: loss acrescenta dois gales, win reduz um; gales x3.
+# Dez bancas independentes seguem o mesmo sinal, com dois gales fixos x3.
 RECUPERACAO_ATE_WIN = False
-GALES_INICIAIS = 0
-GALES_MINIMOS = 0
-GALES_POR_CICLO = GALES_INICIAIS
-MAX_GALES = None
+GALES_INICIAIS = 2
+GALES_MINIMOS = 2
+GALES_POR_CICLO = 2
+MAX_GALES = 2
 
 RECUPERACAO_PERCENTUAL = 0.0
 PRE_STOP_LOSS_PERCENTUAL = Decimal("0")
 PORTFOLIO_EXPIRY_GRACE_SECONDS = 300
 
-QTD_BANCAS = 1
+QTD_BANCAS = 10
 ENTRADA_BASE_BRL = 2.00
 ENTRADA_COMPARTILHADA_INICIAL_BRL = 2.00
 ENTRADA_PERCENTUAL = 0.0
@@ -319,7 +320,7 @@ TIMEFRAMES = {
 # BANCAS
 # ============================================================
 
-BANCAS = ["BANCA 1"]
+BANCAS = [f"BANCA {i}" for i in range(1, QTD_BANCAS + 1)]
 BANCA_PRINCIPAL = BANCAS[0]
 BANCAS_RECUPERACAO = []
 
@@ -662,8 +663,8 @@ def conectar():
             entrada_compartilhada_total_brl = obter_entrada_compartilhada_base_brl(saldo, nova)
             entrada_compartilhada_inicializada = True
             log.info(
-                "ENTRADA PRINCIPAL INICIAL | banca=%s | base=R$ %.2f | gales=%s x%.1f",
-                BANCA_PRINCIPAL, ENTRADA_BASE_BRL, GALES_INICIAIS, MULTIPLICADOR_GALE,
+                "ENTRADAS INICIAIS | bancas=%s | base_por_banca=R$ %.2f | gales=%s x%.1f",
+                QTD_BANCAS, ENTRADA_BASE_BRL, GALES_INICIAIS, MULTIPLICADOR_GALE,
             )
         entrada = obter_entrada_base(saldo)
         moeda = nova.currency
@@ -677,13 +678,13 @@ def conectar():
             "🧪 Corretora: IQ Option | Conta: PRACTICE confirmada\n"
             f"💰 Saldo PRACTICE: {saldo:.2f} {moeda}\n"
             f"💵 Entrada principal: R$ {ENTRADA_BASE_BRL:.2f} ({entrada:.2f} {moeda})\n"
-            "🏦 Uma banca segue o sinal real\n"
+            "🏦 Dez bancas seguem o mesmo sinal real do filtro líder\n"
             f"⏱ {' · '.join(f'M{tf}' for tf in sorted(TIMEFRAMES))} | Opções digitais CALL/PUT\n"
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
             "🛡 Pré-stop loss desativado\n"
-            f"📈 Entrada: R$ {ENTRADA_BASE_BRL:.2f}, começa com 0 gale; multiplicador x{MULTIPLICADOR_GALE:.0f}.\n"
-            "🔁 Cada loss adiciona 2 gales; cada win reduz 1 (mínimo 0).\n"
-            "📊 Recuperação desativada; entrada fixa em R$ 2.\n"
+            f"📈 Entrada: R$ {ENTRADA_BASE_BRL:.2f} por banca, 2 gales fixos x{MULTIPLICADOR_GALE:.0f}.\n"
+            "🔁 As 10 bancas seguem o mesmo sinal escolhido pelo filtro líder.\n"
+            "📊 Sem recuperação; entradas fixas.\n"
             
             f"🏁 Stop-win: R$ {STOP_WIN_BRL:.2f}; reinicia a banca\n"
             "⏳ Aguardar o vencimento do contrato para liquidar"
@@ -1108,278 +1109,118 @@ def agrupar_candles(candles, minutos):
 # ESTRATÉGIA ATUAL
 # ============================================================
 
-def analisar(candles):
+# Três filtros independentes, avaliados em previsões virtuais por candle.
+FILTROS_NOMES = ("TENDENCIA_EMA", "MOMENTUM_RSI", "ROMPIMENTO_MACD")
+FILTROS_MIN_AMOSTRAS = 20
+FILTROS_JANELA = 100
+FILTROS_ACERTO_MINIMO = 0.55
+filtros_resultados = {nome: deque(maxlen=FILTROS_JANELA) for nome in FILTROS_NOMES}
+filtros_pendentes = {}
 
+
+def snapshot_filtros():
+    with estado_lock:
+        detalhes = {}
+        for nome in FILTROS_NOMES:
+            amostras = list(filtros_resultados[nome])
+            detalhes[nome] = {
+                "acertos": sum(amostras),
+                "amostras": len(amostras),
+                "assertividade": (sum(amostras) / len(amostras)) if amostras else None,
+                "janela": FILTROS_JANELA,
+            }
+        elegiveis = [
+            (sum(filtros_resultados[nome]) / len(filtros_resultados[nome]), nome)
+            for nome in FILTROS_NOMES
+            if len(filtros_resultados[nome]) >= FILTROS_MIN_AMOSTRAS
+        ]
+        lider = max(elegiveis, default=(None, None))
+        return {"filtros": detalhes, "filtro_lider": lider[1],
+                "assertividade_lider": lider[0],
+                "amostras_minimas": FILTROS_MIN_AMOSTRAS}
+
+
+def analisar(candles, ativo=None, timeframe=None):
     if len(candles) < 60:
         return None
 
-    closes = [
-        x["close"]
-        for x in candles
-    ]
-
+    closes = [float(c["close"]) for c in candles]
     ultimo = candles[-1]
-
-    preco = ultimo[
-        "close"
-    ]
-
-    call = 0
-    put = 0
-
-    motivos_call = []
-    motivos_put = []
-
-    # EMA 20 / 50 = 20
-    e20 = ema(
-        closes,
-        20
-    )
-
-    e50 = ema(
-        closes,
-        50
-    )
-
-    if (
-        e20 is not None
-        and e50 is not None
-    ):
-
-        if (
-            e20 > e50
-            and preco > e20
-        ):
-
-            call += 20
-            motivos_call.append("EMA")
-
-        elif (
-            e20 < e50
-            and preco < e20
-        ):
-
-            put += 20
-            motivos_put.append("EMA")
-
-    # RSI = 15
-    vrsi = rsi(
-        closes
-    )
-
-    if vrsi is not None:
-
-        if 50 <= vrsi <= 70:
-
-            call += 15
-            motivos_call.append("RSI")
-
-        elif 30 <= vrsi < 50:
-
-            put += 15
-            motivos_put.append("RSI")
-
-    # BOLLINGER = 10
-    ult20 = closes[-20:]
-
-    mm = media(
-        ult20
-    )
-
-    dp = desvio(
-        ult20
-    )
-
-    superior = (
-        mm + 2 * dp
-    )
-
-    inferior = (
-        mm - 2 * dp
-    )
-
-    if (
-        preco > mm
-        and preco < superior
-    ):
-
-        call += 10
-        motivos_call.append("BOLLINGER")
-
-    elif (
-        preco < mm
-        and preco > inferior
-    ):
-
-        put += 10
-        motivos_put.append("BOLLINGER")
-
-    # PRICE ACTION = 15
-    corpo = abs(
-        ultimo["close"]
-        - ultimo["open"]
-    )
-
-    amplitude = (
-        ultimo["max"]
-        - ultimo["min"]
-    )
-
-    if amplitude > 0:
-
-        proporcao = (
-            corpo
-            / amplitude
-        )
-
-        if proporcao >= 0.55:
-
-            if (
-                ultimo["close"]
-                > ultimo["open"]
-            ):
-
-                call += 15
-                motivos_call.append("PRICE ACTION")
-
-            elif (
-                ultimo["close"]
-                < ultimo["open"]
-            ):
-
-                put += 15
-                motivos_put.append("PRICE ACTION")
-
-    # SUPORTE / RESISTÊNCIA = 10
-    janela = candles[
-        -20:-1
-    ]
-
-    resistencia = max(
-        x["max"]
-        for x in janela
-    )
-
-    suporte = min(
-        x["min"]
-        for x in janela
-    )
-
-    distancia = (
-        resistencia
-        - suporte
-    )
-
-    if distancia > 0:
-
-        posicao = (
-            (preco - suporte)
-            / distancia
-        )
-
-        if posicao <= 0.30:
-
-            call += 10
-            motivos_call.append("SUPORTE")
-
-        elif posicao >= 0.70:
-
-            put += 10
-            motivos_put.append("RESISTENCIA")
-
-    # BREAKOUT = 15
-    janela_break = candles[
-        -11:-1
-    ]
-
-    max_anterior = max(
-        x["max"]
-        for x in janela_break
-    )
-
-    min_anterior = min(
-        x["min"]
-        for x in janela_break
-    )
-
-    if preco > max_anterior:
-
-        call += 15
-        motivos_call.append("BREAKOUT")
-
-    elif preco < min_anterior:
-
-        put += 15
-        motivos_put.append("BREAKOUT")
-
-    # MACD = 10
-    vm = macd(
-        closes
-    )
-
-    if vm is not None:
-
-        if vm > 0:
-
-            call += 10
-            motivos_call.append("MACD")
-
-        elif vm < 0:
-
-            put += 10
-            motivos_put.append("MACD")
-
-    # MOMENTUM = 5
-    momentum = (
-        closes[-1]
-        - closes[-6]
-    )
-
-    if momentum > 0:
-
-        call += 5
-        motivos_call.append("MOMENTUM")
-
-    elif momentum < 0:
-
-        put += 5
-        motivos_put.append("MOMENTUM")
-
-    # DECISÃO
-    if call >= put:
-
-        direcao = "call"
-        score = call
-        oposto = put
-        motivos = motivos_call
-
-    else:
-
-        direcao = "put"
-        score = put
-        oposto = call
-        motivos = motivos_put
-
-    if (
-        score < SCORE_MIN
-        or score - oposto < DIFERENCA_MINIMA
-    ):
-
-        return None
+    preco = closes[-1]
+
+    ema20, ema50 = ema(closes, 20), ema(closes, 50)
+    direcao_ema = None
+    if ema20 is not None and ema50 is not None:
+        if ema20 > ema50 and preco > ema20:
+            direcao_ema = "call"
+        elif ema20 < ema50 and preco < ema20:
+            direcao_ema = "put"
+
+    valor_rsi = rsi(closes)
+    direcao_rsi = None
+    if valor_rsi is not None:
+        if 50 < valor_rsi <= 65:
+            direcao_rsi = "call"
+        elif 35 <= valor_rsi < 50:
+            direcao_rsi = "put"
+
+    valor_macd = macd(closes)
+    janela_break = candles[-11:-1]
+    topo = max(float(c["max"]) for c in janela_break)
+    fundo = min(float(c["min"]) for c in janela_break)
+    direcao_rompimento = None
+    if valor_macd is not None and valor_macd > 0 and preco > topo:
+        direcao_rompimento = "call"
+    elif valor_macd is not None and valor_macd < 0 and preco < fundo:
+        direcao_rompimento = "put"
+
+    previsoes = {
+        "TENDENCIA_EMA": direcao_ema,
+        "MOMENTUM_RSI": direcao_rsi,
+        "ROMPIMENTO_MACD": direcao_rompimento,
+    }
+    chave = (str(ativo or "SEM_ATIVO").upper(), int(timeframe or 1))
+    timestamp = ultimo.get("from", ultimo.get("timestamp", ultimo.get("to")))
+    if timestamp is None:
+        timestamp = str(ultimo.get("close"))
+    timestamp = str(timestamp)
+
+    with estado_lock:
+        anterior = filtros_pendentes.get(chave)
+        if anterior and anterior["timestamp"] != timestamp:
+            movimento = preco - float(anterior["close"])
+            if movimento != 0:
+                resultado = "call" if movimento > 0 else "put"
+                for nome, previsao in anterior["previsoes"].items():
+                    if previsao in {"call", "put"}:
+                        filtros_resultados[nome].append(previsao == resultado)
+        filtros_pendentes[chave] = {
+            "timestamp": timestamp,
+            "close": preco,
+            "previsoes": previsoes,
+        }
+
+        elegiveis = [
+            (sum(filtros_resultados[nome]) / len(filtros_resultados[nome]), nome)
+            for nome in FILTROS_NOMES
+            if len(filtros_resultados[nome]) >= FILTROS_MIN_AMOSTRAS
+        ]
+        if len(elegiveis) != len(FILTROS_NOMES):
+            return None
+        assertividade, lider = max(elegiveis, key=lambda item: (item[0], item[1]))
+        direcao = previsoes[lider]
+        if direcao is None or assertividade < FILTROS_ACERTO_MINIMO:
+            return None
+        amostras = len(filtros_resultados[lider])
 
     return {
-
-        "direcao":
-            direcao,
-
-        "score":
-            score,
-
-        "oposto":
-            oposto,
-
-        "motivos":
-            motivos,
+        "direcao": direcao,
+        "score": int(round(assertividade * 100)),
+        "oposto": int(round((1 - assertividade) * 100)),
+        "motivos": [lider],
+        "filtro": lider,
+        "assertividade_filtro": round(assertividade * 100, 2),
+        "amostras_filtro": amostras,
     }
 
 
@@ -1994,20 +1835,15 @@ def registrar_loss(
 
 
 def atualizar_progressao_gale(banca, nivel, resultado):
-    """Atualiza os gales seguintes uma vez pelo resultado líquido da sequência."""
-    del nivel
+    """Mantém exatamente dois gales após cada sequência, independentemente do resultado."""
+    del nivel, resultado
     with estado_lock:
         dados = estado_frentes[banca]
-        atuais = max(0, int(dados.get("gale_progression_level", GALES_INICIAIS)))
-        if resultado == "loss":
-            atuais += 2
-        elif resultado == "win":
-            atuais = max(0, atuais - 1)
-        dados["gale_progression_level"] = atuais
-        dados["gale_atual"] = atuais
-        dados["gales_reativos"] = atuais
+        dados["gale_progression_level"] = GALES_INICIAIS
+        dados["gale_atual"] = GALES_INICIAIS
+        dados["gales_reativos"] = GALES_INICIAIS
         dados["entrada_atual"] = converter_brl_para_conta(ENTRADA_BASE_BRL, api)
-    return atuais
+    return GALES_INICIAIS
 
 
 
@@ -2059,7 +1895,7 @@ def em_centavos(valor):
 
 
 def recuperacao_compartilhada_por_banca_locked():
-    return {BANCA_PRINCIPAL: 0.0}
+    return {banca: 0.0 for banca in BANCAS}
 
 
 def bancas_recuperacao_ocupadas_locked():
@@ -2253,12 +2089,13 @@ def processar_pre_stop_loss(banca, ativo):
 def snapshot_gestao_global():
     with estado_lock:
         banca = BANCA_PRINCIPAL
-        gales_atuais = int(estado_frentes[banca]["gale_progression_level"])
+        gales_atuais = GALES_INICIAIS
+        assertividade_filtros = snapshot_filtros()
         return {
             "entrada_base": obter_entrada_base(banca=banca),
-            "entrada_total_compartilhada_brl": ENTRADA_BASE_BRL,
+            "entrada_total_compartilhada_brl": ENTRADA_BASE_BRL * QTD_BANCAS,
             "entrada_por_banca_brl": ENTRADA_BASE_BRL,
-            "entradas_por_banca_brl": {banca: ENTRADA_BASE_BRL},
+            "entradas_por_banca_brl": {b: ENTRADA_BASE_BRL for b in BANCAS},
             "entrada_base_usd": None,
             "entrada_base_brl": ENTRADA_BASE_BRL,
             "entrada_minima_brl": ENTRADA_MINIMA,
@@ -2274,20 +2111,20 @@ def snapshot_gestao_global():
             "saldo_practice_referencia": ultimo_saldo_demo,
             "resultado_liquido_global": resultado_global_centavos / 100,
             "prejuizo_global": 0.0,
-            "prejuizo_neto_por_banca": {banca: estado_frentes[banca]["prejuizo_acumulado"]},
+            "prejuizo_neto_por_banca": {b: estado_frentes[b]["prejuizo_acumulado"] for b in BANCAS},
             "recuperacao_pendente_global": 0.0,
             "divida_recuperacao_compartilhada_brl": 0.0,
             "modo_recuperacao_compartilhada": False,
             "limiar_ativacao_recuperacao_brl": 0.0,
-            "recuperacao_pendente_por_banca": {banca: 0.0},
+            "recuperacao_pendente_por_banca": {b: 0.0 for b in BANCAS},
             "recuperacoes_em_curso": [],
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "Uma banca, entrada fixa R$ 2, começa com 0 gale; cada sequência LOSS acrescenta 2 gales, cada WIN reduz 1 (mínimo 0); multiplicador x3, sem teto de gales.",
-            "gales_sem_limite": True,
-            "max_gales_por_banca": None,
+            "regra_gales": "10 bancas seguem o mesmo sinal; entrada fixa R$ 2 por banca, exatamente 2 gales x3 por sequência.",
+            "gales_sem_limite": False,
+            "max_gales_por_banca": 2,
             "multiplicador_gale": MULTIPLICADOR_GALE,
-            "direcao_por_banca": {banca: "segue o sinal real; gales mantêm a direção"},
+            "direcao_por_banca": {b: "segue o mesmo sinal escolhido pelo filtro líder; gales mantêm a direção" for b in BANCAS},
             "recuperacao_por_dobra": False,
             "recuperacao_compartilhada": False,
             "recuperacao_percentual": 0.0,
@@ -2298,12 +2135,17 @@ def snapshot_gestao_global():
             "sinais_encerrados_no_ciclo_assertividade": sinais_fechados_janela_global,
             "limite_reset_assertividade_global": 100,
             "gales_proximos": gales_atuais,
-            "assertividade_por_banca": {banca: taxa_banca_real(banca)},
-            "gales_por_banca": {banca: gales_atuais},
-            "gale_atual_por_banca": {banca: gales_atuais},
-            "prejuizo_por_banca": {banca: 0.0},
-            "sequencia_gales": list(range(gales_atuais + 1)),
-            "entradas_por_gale": {n: round(ENTRADA_BASE_BRL * MULTIPLICADOR_GALE ** n, 2) for n in range(gales_atuais + 1)},
+            "assertividade_por_banca": {b: taxa_banca_real(b) for b in BANCAS},
+            "gales_por_banca": {b: GALES_INICIAIS for b in BANCAS},
+            "gale_atual_por_banca": {b: GALES_INICIAIS for b in BANCAS},
+            "prejuizo_por_banca": {b: 0.0 for b in BANCAS},
+            "sequencia_gales": list(range(GALES_INICIAIS + 1)),
+            "entradas_por_gale": {n: round(ENTRADA_BASE_BRL * MULTIPLICADOR_GALE ** n, 2) for n in range(GALES_INICIAIS + 1)},
+            "quantidade_bancas": QTD_BANCAS,
+            "filtros_sinais": assertividade_filtros["filtros"],
+            "filtro_lider": assertividade_filtros["filtro_lider"],
+            "assertividade_filtro_lider": assertividade_filtros["assertividade_lider"],
+            "filtros_minimo_amostras": FILTROS_MIN_AMOSTRAS,
             "pre_stop_loss_conta": obter_limite_pre_stop_loss_conta(),
             "pre_stop_loss_percentual": float(PRE_STOP_LOSS_PERCENTUAL * 100),
             "regra_pre_stop_loss": "Desativado: não há pré-stop loss configurado.",
@@ -2312,8 +2154,8 @@ def snapshot_gestao_global():
             "envios_indeterminados": [dict(item) for item in envios_indeterminados.values()],
             "envios_indeterminados_count": len(envios_indeterminados),
             "ordens_pendentes": len(ordens_pendentes),
-            "ciclos": "uma sequência ativa por vez na banca única",
-            "regra_recuperacao": "Desativada; a entrada permanece em R$ 2.",
+            "ciclos": "um sinal é compartilhado pelas 10 bancas; cada uma mantém sua própria sequência de até 2 gales",
+            "regra_recuperacao": "Desativada; entradas fixas em R$ 2 por banca.",
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
         }
@@ -2575,7 +2417,7 @@ def registrar_resultado_ordem(order_id, resultado, lucro):
 
 
 def registrar_resultado_entrada_compartilhada(pair_id, banca, resultado_centavos):
-    """Registra o resultado da única sequência para o stop-win da sessão."""
+    """Soma os resultados das dez bancas uma vez, ao encerrar o sinal compartilhado."""
     global lucro_liquido_pareado_centavos, divida_recuperacao_compartilhada_centavos
     if not pair_id:
         return
@@ -2591,13 +2433,17 @@ def registrar_resultado_entrada_compartilhada(pair_id, banca, resultado_centavos
             log.error("RESULTADO SEM CONVERSAO | banca=%s | tipo=%s", banca, type(erro).__name__)
             resultado_brl_centavos = 0
         trade["resultados"][banca] = resultado_brl_centavos
-        lucro_liquido_pareado_centavos += resultado_brl_centavos
-        divida_recuperacao_compartilhada_centavos = 0
         estado_frentes[banca]["recuperacao_pendente"] = 0.0
         estado_frentes[banca]["em_recuperacao"] = False
+        membros = trade.get("membros", BANCAS)
+        if not all(membro in trade["resultados"] for membro in membros):
+            return
+        resultado_total = sum(trade["resultados"][membro] for membro in membros)
+        lucro_liquido_pareado_centavos += resultado_total
+        divida_recuperacao_compartilhada_centavos = 0
         atualizar_modo_recuperacao_locked()
-        log.info("SEQUENCIA REGISTRADA | banca=%s | resultado=R$ %.2f | lucro_sessao=R$ %.2f | recuperacao=desativada",
-                 banca, resultado_brl_centavos / 100, lucro_liquido_pareado_centavos / 100)
+        log.info("SINAL COMPARTILHADO ENCERRADO | bancas=%s | resultado=R$ %.2f | lucro_sessao=R$ %.2f | recuperacao=desativada",
+                 len(membros), resultado_total / 100, lucro_liquido_pareado_centavos / 100)
         pares_compartilhados.pop(pair_id, None)
 
 
@@ -2708,7 +2554,7 @@ def aguardar_resultado_confirmado(order_id):
 
 
 
-def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
+def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao, filtro=None):
     """Executa um sinal e seus gales na direção original, limitado pelo saldo disponível."""
     ativo = str(ativo).strip().upper()
     with estado_lock:
@@ -2727,7 +2573,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
         gales = int(contexto.get("gales", GALES_INICIAIS))
         log.info(
             "GESTAO | banca=%s | operação=%s | entrada_base=R$ %.2f | gales_na_sequencia=%s | "
-            "multiplicador=x%.1f | loss +2 gales, win -1 | conta=PRACTICE",
+            "multiplicador=x%.1f | exatamente 2 gales fixos, sem recuperação | conta=PRACTICE",
             banca, contexto["numero"], float(contexto["entrada_brl"]),
             gales, MULTIPLICADOR_GALE,
         )
@@ -2749,13 +2595,15 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
                 "multiplicador": MULTIPLICADOR_GALE,
                 "recuperacao": False,
                 "prejuizo_antes": 0.0,
+                "filtro": filtro,
+                "assertividade_filtro": score,
                 "data": datetime.now(timezone.utc).isoformat(),
             }
         telegram(
             "📊 NOVA OPERAÇÃO | Baskaraido Trader PRO\n"
             f"🏦 {banca}\n💱 {ativo}\n🎯 {direcao.upper()}\n"
             f"📈 Análise M{timeframe_analise} / Digital M{expiracao}\n"
-            f"🔥 Score: {score}/100\n"
+            f"🔥 Filtro: {filtro or 'N/A'} | acerto observado: {score}%\n"
             f"💵 Entrada inicial: R$ {contexto['entrada_brl']:.2f}\n"
             f"🔄 Até {gales} gales x{MULTIPLICADOR_GALE:.0f} nesta sequência\n"
             "🔁 Os gales mantêm a direção do sinal real.\n"
@@ -2816,7 +2664,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
                 f"🏦 {banca} | {ativo}\n"
                 f"⏱ M{timeframe_analise} / Digital M{expiracao}\n"
                 f"💵 Resultado líquido da sequência: R$ {liquido:.2f}\n"
-                f"🔢 Próxima entrada: R$ {obter_entrada_base_brl():.2f} | próximos gales: {estado} x{MULTIPLICADOR_GALE:.0f}\n"
+                f"🔢 Próxima entrada: R$ {obter_entrada_base_brl():.2f} | gales fixos: 2 x{MULTIPLICADOR_GALE:.0f}\n"
                 f"📊 Total: {stats['wins']} WIN / {stats['losses']} LOSS\n"
                 f"💰 Saldo IQ Option PRACTICE: {texto_saldo()}"
             )
@@ -2843,8 +2691,8 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao):
 # ============================================================
 
 
-def reservar_banca_sinal(ativo, direcao_sinal, score, timeframe, expiracao):
-    """Reserva a única banca para um sinal real."""
+def reservar_banca_sinal(ativo, direcao_sinal, score, timeframe, expiracao, filtro=None):
+    """Reserva as dez bancas para o mesmo sinal, sem abrir entradas parciais."""
     global entrada_compartilhada_total_brl, lucro_liquido_pareado_centavos
     global stop_win_pareado_pendente, entrada_base_atual_brl
     global divida_recuperacao_compartilhada_centavos, modo_recuperacao_compartilhada
@@ -2852,6 +2700,21 @@ def reservar_banca_sinal(ativo, direcao_sinal, score, timeframe, expiracao):
     direcao_sinal = str(direcao_sinal).strip().lower()
     if not ativo or direcao_sinal not in {"call", "put"}:
         return None
+
+    saldo_conta = obter_saldo_atual()
+    if saldo_conta is None:
+        log.info("SINAL ADIADO | motivo=saldo_practice_indisponivel")
+        return None
+    try:
+        total_base_conta = converter_brl_para_conta(ENTRADA_BASE_BRL * QTD_BANCAS, api)
+    except Exception:
+        log.info("SINAL ADIADO | motivo=conversao_entrada_indisponivel")
+        return None
+    if float(saldo_conta) + 1e-9 < float(total_base_conta):
+        log.info("SINAL ADIADO | motivo=saldo_insuficiente_grupo | requerido=%.2f | saldo=%.2f | moeda=%s",
+                 total_base_conta, saldo_conta, getattr(api, "currency", "BRL"))
+        return None
+
     stop_win_reiniciado = False
     lucro_stop_win_brl = 0.0
     with estado_lock:
@@ -2868,7 +2731,7 @@ def reservar_banca_sinal(ativo, direcao_sinal, score, timeframe, expiracao):
                     gales_reativos=GALES_INICIAIS,
                     entrada_atual=converter_brl_para_conta(ENTRADA_BASE_BRL, api))
             entrada_base_atual_brl = ENTRADA_BASE_BRL
-            entrada_compartilhada_total_brl = ENTRADA_BASE_BRL
+            entrada_compartilhada_total_brl = ENTRADA_BASE_BRL * QTD_BANCAS
             divida_recuperacao_compartilhada_centavos = 0
             modo_recuperacao_compartilhada = False
             recuperacoes_em_curso.clear()
@@ -2880,63 +2743,70 @@ def reservar_banca_sinal(ativo, direcao_sinal, score, timeframe, expiracao):
             return None
         if ativo in ativos_em_uso:
             return None
-        banca = BANCA_PRINCIPAL
+
         entrada_brl = float(ENTRADA_BASE_BRL)
-        pair_id = f"{time.monotonic_ns()}:{ativo}:SINGLE"
+        pair_id = f"{time.monotonic_ns()}:{ativo}:10BANK"
         pares_compartilhados[pair_id] = {
-            "membros": [banca],
-            "entrada_total_brl": entrada_brl,
-            "entradas_por_banca": {banca: entrada_brl},
-            "prejuizo_por_banca": {banca: 0.0},
-            "modo": "base",
+            "membros": list(BANCAS),
+            "entrada_total_brl": entrada_brl * QTD_BANCAS,
+            "entradas_por_banca": {b: entrada_brl for b in BANCAS},
+            "prejuizo_por_banca": {b: 0.0 for b in BANCAS},
+            "modo": "sem_recuperacao",
+            "filtro": filtro,
             "resultados": {},
             "pre_stop_reiniciar": False,
         }
-        entrada_compartilhada_total_brl = entrada_brl
-        dados = estado_frentes[banca]
-        gales_atuais = max(0, int(dados.get("gale_progression_level", GALES_INICIAIS)))
-        dados.update(ocupada=True, ativo=ativo,
-            direcao=direcao_sinal, score=score, timeframe=timeframe,
-            expiracao=expiracao, pair_id=pair_id,
-            entrada_compartilhada_total_brl=entrada_brl,
-            entrada_atual=converter_brl_para_conta(entrada_brl, api),
-            gale_progression_level=gales_atuais,
-            gale_atual=gales_atuais,
-            gales_reativos=gales_atuais)
+        entrada_compartilhada_total_brl = entrada_brl * QTD_BANCAS
+        for banca in BANCAS:
+            dados = estado_frentes[banca]
+            dados.update(ocupada=True, ativo=ativo,
+                direcao=direcao_sinal, score=score, timeframe=timeframe,
+                expiracao=expiracao, pair_id=pair_id,
+                entrada_compartilhada_total_brl=entrada_brl * QTD_BANCAS,
+                entrada_atual=converter_brl_para_conta(entrada_brl, api),
+                gale_progression_level=GALES_INICIAIS,
+                gale_atual=GALES_INICIAIS,
+                gales_reativos=GALES_INICIAIS)
         ativos_em_uso.add(ativo)
+
     if stop_win_reiniciado:
-        log.info("STOP WIN | lucro=R$ %.2f | meta=R$ %.2f | banca_reiniciada=true",
+        log.info("STOP WIN | lucro=R$ %.2f | meta=R$ %.2f | dez bancas reiniciadas",
                  lucro_stop_win_brl, STOP_WIN_BRL)
-        telegram(f"🏁 STOP-WIN R$ {STOP_WIN_BRL:.2f} atingido. Banca reiniciada em R$ 2, com 0 gale. IQ Option PRACTICE")
-    return [BANCA_PRINCIPAL]
+        telegram(f"🏁 STOP-WIN R$ {STOP_WIN_BRL:.2f} atingido. As 10 bancas foram reiniciadas com R$ 2 e 2 gales. IQ Option PRACTICE")
+    return list(BANCAS)
 
 
-def disparar_sinal(ativo, direcao, score, timeframe, expiracao):
-    """Distribui o sinal real para a única banca."""
+def disparar_sinal(ativo, direcao, score, timeframe, expiracao, filtro=None):
+    """Distribui o sinal do filtro líder para as dez bancas em paralelo."""
     ativo = str(ativo).strip().upper()
     direcao_sinal = str(direcao).strip().lower()
-    bancas = reservar_banca_sinal(ativo, direcao_sinal, score, timeframe, expiracao)
+    bancas = reservar_banca_sinal(ativo, direcao_sinal, score, timeframe, expiracao, filtro)
     if not bancas:
         return False
-    banca = bancas[0]
-    try:
-        threading.Thread(target=ciclo,
-            args=(banca, ativo, direcao_sinal, score, timeframe, expiracao),
-            daemon=True, name=f"operacao-{banca}-{ativo}-M{timeframe}").start()
-        with estado_lock:
-            pair_id = estado_frentes[banca]["pair_id"]
-            entrada = pares_compartilhados[pair_id]["entradas_por_banca"][banca]
-            gales = estado_frentes[banca]["gale_progression_level"]
-        log.info("SINAL DISTRIBUIDO | banca=%s | ativo=%s | direcao=%s | entrada=R$ %.2f | gales=%s x%.1f",
-                 banca, ativo, direcao_sinal, entrada, gales, MULTIPLICADOR_GALE)
-        return True
-    except Exception as erro:
-        log.error("SINAL SEM THREAD | banca=%s | tipo=%s", banca, type(erro).__name__)
-        with estado_lock:
-            pair_id = estado_frentes[banca]["pair_id"]
-        registrar_resultado_entrada_compartilhada(pair_id, banca, None)
-        liberar_banca(banca, ativo)
-        return False
+
+    threads_iniciadas = []
+    for banca in bancas:
+        try:
+            thread = threading.Thread(
+                target=ciclo,
+                args=(banca, ativo, direcao_sinal, score, timeframe, expiracao),
+                kwargs={"filtro": filtro},
+                daemon=True,
+                name=f"operacao-{banca}-{ativo}-M{timeframe}",
+            )
+            thread.start()
+            threads_iniciadas.append(banca)
+        except Exception as erro:
+            log.error("SINAL SEM THREAD | banca=%s | tipo=%s", banca, type(erro).__name__)
+            with estado_lock:
+                pair_id = estado_frentes[banca]["pair_id"]
+            registrar_resultado_entrada_compartilhada(pair_id, banca, None)
+            liberar_banca(banca, ativo)
+
+    log.info("SINAL DISTRIBUIDO | filtro=%s | acerto_observado=%s%% | ativo=%s | direcao=%s | bancas=%s | entrada=R$ %.2f cada | gales=2 x%.1f",
+             filtro or "N/A", score, ativo, direcao_sinal, len(threads_iniciadas),
+             ENTRADA_BASE_BRL, MULTIPLICADOR_GALE)
+    return len(threads_iniciadas) == QTD_BANCAS
 
 
 
@@ -3032,7 +2902,7 @@ def scanner_timeframe(
                     continue
 
                 resultado = analisar(
-                    candles
+                    candles, ativo=ativo, timeframe=timeframe
                 )
 
                 if resultado:
@@ -3061,7 +2931,8 @@ def scanner_timeframe(
                             "score"
                         ],
                         timeframe,
-                        expiracao
+                        expiracao,
+                        resultado.get("filtro")
                     )
 
                 time.sleep(

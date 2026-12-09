@@ -1951,30 +1951,6 @@ def bancas_ativas_locked():
         ativas.append(BANCA_RECUPERACAO)
     return ativas
 
-def bancas_recuperacao_ocupadas_locked():
-    return [
-        b for b in BANCAS
-        if estado_frentes[b]["ocupada"] or b in operacoes_ativas
-        or estado_frentes[b]["envio_indeterminado"]
-        or any(o["banca"] == b for o in ordens_pendentes.values())
-    ]
-
-
-def atualizar_modo_recuperacao_locked():
-    global modo_recuperacao_compartilhada, stop_win_pareado_pendente
-    modo_recuperacao_compartilhada = False
-    recuperacoes_em_curso.clear()
-    ocupadas = bool(bancas_recuperacao_ocupadas_locked())
-    if (not ocupadas
-            and lucro_liquido_pareado_centavos >= em_centavos(STOP_WIN_BRL)):
-        stop_win_pareado_pendente = True
-
-
-def bancas_ativas_locked():
-    atualizar_modo_recuperacao_locked()
-    return [] if bancas_recuperacao_ocupadas_locked() else list(BANCAS)
-
-
 
 def recuperacao_pendente_total():
     with estado_lock:

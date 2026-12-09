@@ -178,6 +178,7 @@ TEMPO_BLOQUEIO = env_int(
 ENTRADA_MINIMA = 2.00
 
 MULTIPLICADOR_GALE = 3.0
+PERCENTUAL_ENTRADA_PRINCIPAL = 0.01
 MULTIPLICADORES_POR_GALES = {nivel: 3.0 for nivel in range(3)}
 MULTIPLICADORES_POR_BANCA = {"BANCA 1": 3.0, "BANCA RECUPERACAO": 2.0}
 
@@ -268,10 +269,26 @@ def converter_conta_para_brl(valor_conta, cliente=None):
 
 
 
-def obter_entrada_base_sem_recuperacao_brl(saldo=None, cliente=None):
-    del saldo, cliente
-    return float(ENTRADA_BASE_BRL)
+def calcular_entrada_principal_brl(saldo_conta=None, cliente=None):
+    """Usa 1% do saldo PRACTICE atual, respeitando entrada mínima de R$ 2."""
+    cliente = cliente or api or _cliente_conectando
+    if saldo_conta is None:
+        saldo_conta = ultimo_saldo_demo
+    if saldo_conta is None:
+        return float(ENTRADA_MINIMA)
+    try:
+        saldo_brl = Decimal(str(converter_conta_para_brl(saldo_conta, cliente)))
+        if not saldo_brl.is_finite() or saldo_brl < 0:
+            raise ValueError("saldo PRACTICE inválido")
+        percentual = saldo_brl * Decimal(str(PERCENTUAL_ENTRADA_PRINCIPAL))
+        valor = max(Decimal(str(ENTRADA_MINIMA)), percentual)
+        return float(valor.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+    except Exception:
+        return float(ENTRADA_MINIMA)
 
+
+def obter_entrada_base_sem_recuperacao_brl(saldo=None, cliente=None):
+    return calcular_entrada_principal_brl(saldo, cliente)
 
 def obter_parcela_divida_compartilhada_brl(banca=None):
     del banca
@@ -279,20 +296,17 @@ def obter_parcela_divida_compartilhada_brl(banca=None):
 
 
 def obter_entrada_base_brl(saldo=None, cliente=None, banca=None):
-    del saldo, cliente
     if banca == BANCA_RECUPERACAO:
         with estado_lock:
             return entrada_por_banca_brl_locked(banca)
-    return float(ENTRADA_BASE_BRL)
+    return calcular_entrada_principal_brl(saldo, cliente)
 
 def obter_entrada_compartilhada_base_brl(saldo=None, cliente=None):
-    del saldo, cliente
-    return float(ENTRADA_BASE_BRL)
-
+    return calcular_entrada_principal_brl(saldo, cliente)
 
 def obter_entrada_base(saldo=None, banca=None):
-    del saldo, banca
-    return converter_brl_para_conta(ENTRADA_BASE_BRL, api or _cliente_conectando)
+    valor_brl = obter_entrada_base_brl(saldo, api or _cliente_conectando, banca)
+    return converter_brl_para_conta(valor_brl, api or _cliente_conectando)
 
 
 
@@ -669,7 +683,7 @@ def conectar():
             entrada_compartilhada_inicializada = True
             log.info(
                 "ENTRADAS INICIAIS | bancas=%s | base_por_banca=R$ %.2f | gales=%s x%.1f",
-                QTD_BANCAS, ENTRADA_BASE_BRL, GALES_INICIAIS, MULTIPLICADOR_GALE,
+                QTD_BANCAS, entrada_compartilhada_total_brl, GALES_INICIAIS, MULTIPLICADOR_GALE,
             )
         entrada = obter_entrada_base(saldo)
         moeda = nova.currency
@@ -682,13 +696,13 @@ def conectar():
             "🤖 Baskaraido Trader PRO ONLINE\n"
             "🧪 Corretora: IQ Option | Conta: PRACTICE confirmada\n"
             f"💰 Saldo PRACTICE: {saldo:.2f} {moeda}\n"
-            f"💵 Entrada principal: R$ {ENTRADA_BASE_BRL:.2f} ({entrada:.2f} {moeda})\n"
+            f"💵 Entrada principal: R$ {calcular_entrada_principal_brl(saldo, nova):.2f} ({entrada:.2f} {moeda})\n"
             "🏦 Banca principal + recuperação condicional ao resultado líquido negativo\n"
             f"⏱ {' · '.join(f'M{tf}' for tf in sorted(TIMEFRAMES))} | Opções digitais CALL/PUT\n"
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
-            f"💰 Entrada inicial principal: R$ {ENTRADA_BASE_BRL:.2f}; recuperação usa 100% do déficit (mín. R$ 2)\n"
+            f"💰 Entrada principal: 1% do saldo atual (mín. R$ 2); recuperação usa 100% do déficit (mín. R$ 2)\n"
             "🛡 Pré-stop loss desativado\n"
-            f"📈 Principal: R$ {ENTRADA_BASE_BRL:.2f}, 2 gales x3; recuperação condicional, 2 gales x2.\n"
+            f"📈 Principal: 1% do saldo atual (mín. R$ 2), 2 gales x3; recuperação condicional, 2 gales x2.\n"
             "🔁 As bancas elegíveis seguem o mesmo sinal do filtro líder.\n"
             "📊 Déficit acumulado é a entrada da recuperação, com mínimo de R$ 2.\n"
             
@@ -1912,8 +1926,7 @@ def entrada_por_banca_brl_locked(banca):
     if banca == BANCA_RECUPERACAO:
         deficit = saldo_negativo_sessao_brl_locked()
         return max(ENTRADA_MINIMA_RECUPERACAO_BRL, deficit) if deficit > 0 else 0.0
-    return float(ENTRADA_BASE_BRL)
-
+    return calcular_entrada_principal_brl(ultimo_saldo_demo, api)
 
 def recuperacao_compartilhada_por_banca_locked():
     deficit = saldo_negativo_sessao_brl_locked()
@@ -2118,12 +2131,13 @@ def processar_pre_stop_loss(banca, ativo):
 def snapshot_gestao_global():
     with estado_lock:
         assertividade_filtros = snapshot_filtros()
+        entrada_principal_brl = calcular_entrada_principal_brl(ultimo_saldo_demo, api)
         deficit_brl = saldo_negativo_sessao_brl_locked()
         entrada_recuperacao = max(ENTRADA_MINIMA_RECUPERACAO_BRL, deficit_brl) if deficit_brl > 0 else 0.0
-        entradas_brl = {BANCA_PRINCIPAL: ENTRADA_BASE_BRL, BANCA_RECUPERACAO: entrada_recuperacao}
+        entradas_brl = {BANCA_PRINCIPAL: entrada_principal_brl, BANCA_RECUPERACAO: entrada_recuperacao}
         membros_ativos = [BANCA_PRINCIPAL] + ([BANCA_RECUPERACAO] if deficit_brl > 0 else [])
         entrada_total = sum(entradas_brl[b] for b in membros_ativos)
-        exposicao_maxima = ENTRADA_BASE_BRL * sum(3.0 ** n for n in range(MAX_GALES + 1))
+        exposicao_maxima = entrada_principal_brl * sum(3.0 ** n for n in range(MAX_GALES + 1))
         if deficit_brl > 0:
             exposicao_maxima += entrada_recuperacao * sum(2.0 ** n for n in range(MAX_GALES + 1))
         return {
@@ -2132,17 +2146,19 @@ def snapshot_gestao_global():
             "exposicao_maxima_sinal_brl": exposicao_maxima,
             "saldo_minimo_para_entradas_iniciais_brl": entrada_total,
             "saldo_minimo_para_sequencia_completa_brl": exposicao_maxima,
-            "entrada_por_banca_brl": ENTRADA_BASE_BRL,
+            "entrada_por_banca_brl": entrada_principal_brl,
             "entradas_por_banca_brl": entradas_brl,
             "entrada_base_usd": None,
-            "entrada_base_brl": ENTRADA_BASE_BRL,
+            "entrada_base_brl": entrada_principal_brl,
             "entrada_minima_brl": ENTRADA_MINIMA,
             "moeda_entrada": getattr(api, "currency", "BRL"),
             "meta_lucro_brl": META_LUCRO_BRL,
             "stop_win_brl": STOP_WIN_BRL,
             "stop_win_conta": obter_stop_win_conta(),
             "regra_stop_win": f"Ao atingir R$ {STOP_WIN_BRL:.2f} de lucro líquido na sessão, as bancas reiniciam.",
-            "entrada_percentual": 0,
+            "entrada_percentual": 1.0,
+            "entrada_percentual_principal": 1.0,
+            "entrada_minima_principal_brl": ENTRADA_MINIMA,
             "lucro_liquido_sessao_brl": lucro_liquido_pareado_centavos / 100,
             "stop_win_pareado_pendente": stop_win_pareado_pendente,
             "entrada_minima": ENTRADA_MINIMA,
@@ -2158,7 +2174,7 @@ def snapshot_gestao_global():
             "recuperacoes_em_curso": sorted(recuperacoes_em_curso),
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "Banca 1: R$ 2 e dois gales x3. Banca de recuperação: déficit integral (mínimo R$ 2), dois gales x2.",
+            "regra_gales": "Banca 1: 1% do saldo PRACTICE atual (mínimo R$ 2) e dois gales x3. Recuperação: déficit integral (mínimo R$ 2), dois gales x2.",
             "gales_sem_limite": False,
             "max_gales_por_banca": 2,
             "multiplicador_gale": MULTIPLICADOR_GALE,
@@ -2179,9 +2195,9 @@ def snapshot_gestao_global():
             "gale_atual_por_banca": {b: GALES_INICIAIS for b in BANCAS},
             "prejuizo_por_banca": recuperacao_compartilhada_por_banca_locked(),
             "sequencia_gales": list(range(GALES_INICIAIS + 1)),
-            "entradas_por_gale": {n: round(ENTRADA_BASE_BRL * 3.0 ** n, 2) for n in range(GALES_INICIAIS + 1)},
+            "entradas_por_gale": {n: round(entrada_principal_brl * 3.0 ** n, 2) for n in range(GALES_INICIAIS + 1)},
             "entradas_por_gale_por_banca": {
-                BANCA_PRINCIPAL: {n: round(ENTRADA_BASE_BRL * 3.0 ** n, 2) for n in range(GALES_INICIAIS + 1)},
+                BANCA_PRINCIPAL: {n: round(entrada_principal_brl * 3.0 ** n, 2) for n in range(GALES_INICIAIS + 1)},
                 BANCA_RECUPERACAO: {n: round(entrada_recuperacao * 2.0 ** n, 2) for n in range(GALES_INICIAIS + 1)},
             },
             "quantidade_bancas": QTD_BANCAS,
@@ -2198,7 +2214,7 @@ def snapshot_gestao_global():
             "envios_indeterminados_count": len(envios_indeterminados),
             "ordens_pendentes": len(ordens_pendentes),
             "ciclos": "Um sinal do filtro líder é compartilhado pela banca principal e, se houver déficit, pela banca de recuperação.",
-            "regra_recuperacao": "A banca de recuperação só entra com resultado líquido da sessão negativo; entrada = déficit integral, mínimo R$ 2; dois gales x2. Os resultados das duas bancas reduzem ou aumentam o déficit.",
+            "regra_recuperacao": "A principal usa 1% do saldo PRACTICE atual, mínimo R$ 2. A recuperação só entra com resultado líquido negativo: entrada = déficit integral, mínimo R$ 2, e dois gales x2.",
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
         }
@@ -2750,7 +2766,8 @@ def reservar_banca_sinal(ativo, direcao_sinal, score, timeframe, expiracao, filt
         log.info("SINAL ADIADO | motivo=saldo_practice_indisponivel")
         return None
     try:
-        entrada_principal_conta = converter_brl_para_conta(ENTRADA_BASE_BRL, api)
+        entrada_principal_brl = calcular_entrada_principal_brl(saldo_conta, api)
+        entrada_principal_conta = converter_brl_para_conta(entrada_principal_brl, api)
         minimo_conta = converter_brl_para_conta(ENTRADA_MINIMA, api)
     except Exception:
         log.info("SINAL ADIADO | motivo=conversao_entrada_indisponivel")
@@ -2769,8 +2786,8 @@ def reservar_banca_sinal(ativo, direcao_sinal, score, timeframe, expiracao, filt
                     pre_stop_loss_ativo=False, gale_progression_level=GALES_INICIAIS,
                     gale_atual=GALES_INICIAIS, gales_reativos=GALES_INICIAIS,
                     entrada_atual=entrada_principal_conta)
-            entrada_base_atual_brl = ENTRADA_BASE_BRL
-            entrada_compartilhada_total_brl = ENTRADA_BASE_BRL
+            entrada_base_atual_brl = entrada_principal_brl
+            entrada_compartilhada_total_brl = entrada_principal_brl
             divida_recuperacao_compartilhada_centavos = 0
             modo_recuperacao_compartilhada = False
             recuperacoes_em_curso.clear()
@@ -2782,9 +2799,10 @@ def reservar_banca_sinal(ativo, direcao_sinal, score, timeframe, expiracao, filt
             return None
         if ativo in ativos_em_uso:
             return None
+        entrada_base_atual_brl = entrada_principal_brl
         deficit_brl = saldo_negativo_sessao_brl_locked()
         membros = [BANCA_PRINCIPAL]
-        entradas = {BANCA_PRINCIPAL: ENTRADA_BASE_BRL}
+        entradas = {BANCA_PRINCIPAL: entrada_principal_brl}
         prejuizos = {BANCA_PRINCIPAL: 0.0}
         if deficit_brl > 0:
             stake_recuperacao_brl = max(ENTRADA_MINIMA_RECUPERACAO_BRL, deficit_brl)
@@ -2829,7 +2847,7 @@ def reservar_banca_sinal(ativo, direcao_sinal, score, timeframe, expiracao, filt
         ativos_em_uso.add(ativo)
     if stop_win_reiniciado:
         log.info("STOP WIN | lucro=R$ %.2f | meta=R$ %.2f | duas bancas reiniciadas", lucro_stop_win_brl, STOP_WIN_BRL)
-        telegram(f"🏁 STOP-WIN R$ {STOP_WIN_BRL:.2f} atingido. Operações reiniciadas: principal R$ 2 e recuperação condicional. IQ Option PRACTICE")
+        telegram(f"🏁 STOP-WIN R$ {STOP_WIN_BRL:.2f} atingido. Operações reiniciadas: principal com 1% do saldo (mín. R$ 2) e recuperação condicional. IQ Option PRACTICE")
     return membros
 
 def disparar_sinal(ativo, direcao, score, timeframe, expiracao, filtro=None):
@@ -3546,8 +3564,8 @@ log.info(
 log.info("ENTRADA PRINCIPAL = R$ %.2f | gales iniciais=%s | multiplicador=x%.1f", entrada_base_atual_brl, GALES_INICIAIS, MULTIPLICADOR_GALE)
 
 log.info(
-    "GERENCIAMENTO | principal R$ %.2f + 2 gales x3; recuperação = déficit (mín. R$ %.2f) + 2 gales x2 | stop-win R$ %.2f | TIMEFRAMES: %s",
-    ENTRADA_BASE_BRL, ENTRADA_MINIMA_RECUPERACAO_BRL, STOP_WIN_BRL,
+    "GERENCIAMENTO | principal 1%% do saldo (mín. R$ %.2f) + 2 gales x3; recuperação = déficit (mín. R$ %.2f) + 2 gales x2 | stop-win R$ %.2f | TIMEFRAMES: %s",
+    ENTRADA_MINIMA, ENTRADA_MINIMA_RECUPERACAO_BRL, STOP_WIN_BRL,
     " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))
 )
 

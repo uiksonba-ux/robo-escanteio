@@ -42,6 +42,11 @@ class IQPracticeConditionalRecoveryTests(unittest.TestCase):
             robo.lucro_liquido_pareado_centavos = -50
             self.assertEqual(robo.entrada_por_banca_brl_locked(robo.BANCA_RECUPERACAO), 2.00)
 
+    def test_main_entry_uses_one_percent_or_two_reais_minimum(self):
+        practice = type("Practice", (), {"currency": "BRL"})()
+        self.assertEqual(robo.calcular_entrada_principal_brl(150.00, practice), 2.00)
+        self.assertEqual(robo.calcular_entrada_principal_brl(550.00, practice), 5.50)
+
     def test_loss_keeps_two_gales_without_changing_main_entry(self):
         self.assertEqual(robo.atualizar_progressao_gale(robo.BANCA_PRINCIPAL, 0, "loss"), 2)
         self.assertEqual(robo.atualizar_progressao_gale(robo.BANCA_PRINCIPAL, 0, "loss"), 2)

@@ -4,11 +4,13 @@ import unittest
 import robo
 
 
-class IQPracticeTenBankFixedGaleTests(unittest.TestCase):
+class IQPracticeConditionalRecoveryTests(unittest.TestCase):
     def setUp(self):
         self.saved_states = copy.deepcopy(robo.estado_frentes)
-        self.saved_banks = list(robo.BANCAS)
-        self.saved_recoveries = list(robo.BANCAS_RECUPERACAO)
+        self.saved_session_result = robo.lucro_liquido_pareado_centavos
+        self.saved_stop_win = robo.stop_win_pareado_pendente
+        robo.lucro_liquido_pareado_centavos = 0
+        robo.stop_win_pareado_pendente = False
         robo.estado_frentes[robo.BANCA_PRINCIPAL].update({
             "gale_progression_level": 0,
             "gale_atual": 0,
@@ -19,17 +21,28 @@ class IQPracticeTenBankFixedGaleTests(unittest.TestCase):
         for bank, saved in self.saved_states.items():
             robo.estado_frentes[bank].clear()
             robo.estado_frentes[bank].update(saved)
+        robo.lucro_liquido_pareado_centavos = self.saved_session_result
+        robo.stop_win_pareado_pendente = self.saved_stop_win
 
-    def test_ten_banks_start_with_two_reais_and_two_gales(self):
-        self.assertEqual(robo.BANCAS, [f"BANCA {i}" for i in range(1, 11)])
-        self.assertEqual(robo.QTD_BANCAS, 10)
+    def test_main_and_recovery_bank_configuration(self):
+        self.assertEqual(robo.BANCAS, ["BANCA 1", "BANCA RECUPERACAO"])
+        self.assertEqual(robo.QTD_BANCAS, 2)
         self.assertEqual(robo.ENTRADA_BASE_BRL, 2.00)
         self.assertEqual(robo.GALES_INICIAIS, 2)
         self.assertEqual(robo.MAX_GALES, 2)
-        self.assertEqual(robo.MULTIPLICADOR_GALE, 3.0)
-        self.assertEqual(robo.obter_entrada_base_brl(), 2.00)
+        self.assertEqual(robo.multiplicador_por_banca(robo.BANCA_PRINCIPAL), 3.0)
+        self.assertEqual(robo.multiplicador_por_banca(robo.BANCA_RECUPERACAO), 2.0)
 
-    def test_loss_keeps_two_gales_without_changing_base_entry(self):
+    def test_recovery_bank_only_activates_with_negative_session_result(self):
+        with robo.estado_lock:
+            self.assertEqual(robo.bancas_ativas_locked(), [robo.BANCA_PRINCIPAL])
+            robo.lucro_liquido_pareado_centavos = -900
+            self.assertEqual(robo.bancas_ativas_locked(), robo.BANCAS)
+            self.assertEqual(robo.entrada_por_banca_brl_locked(robo.BANCA_RECUPERACAO), 9.00)
+            robo.lucro_liquido_pareado_centavos = -50
+            self.assertEqual(robo.entrada_por_banca_brl_locked(robo.BANCA_RECUPERACAO), 2.00)
+
+    def test_loss_keeps_two_gales_without_changing_main_entry(self):
         self.assertEqual(robo.atualizar_progressao_gale(robo.BANCA_PRINCIPAL, 0, "loss"), 2)
         self.assertEqual(robo.atualizar_progressao_gale(robo.BANCA_PRINCIPAL, 0, "loss"), 2)
         self.assertEqual(robo.obter_entrada_base_brl(), 2.00)

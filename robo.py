@@ -2539,7 +2539,7 @@ def finalizar_operacao_global(banca):
             dados["prejuizo_acumulado"] = max(0, -local) / 100
             compartilhada_por_banca = recuperacao_compartilhada_por_banca_locked()
             dados["recuperacao_pendente"] = compartilhada_por_banca[banca]
-            dados["em_recuperacao"] = divida_recuperacao_compartilhada_centavos > 0
+            dados["em_recuperacao"] = banca == BANCA_RECUPERACAO and divida_recuperacao_compartilhada_centavos > 0
             if dados["em_recuperacao"]:
                 recuperacoes_em_curso.add(banca)
             else:
@@ -2574,7 +2574,7 @@ def finalizar_operacao_global(banca):
             registrar_operacao_fechada_assertividade(banca)
 
         operacoes_ativas.pop(banca)
-        estado_frentes[banca]["em_recuperacao"] = modo_recuperacao_compartilhada
+        estado_frentes[banca]["em_recuperacao"] = banca == BANCA_RECUPERACAO and modo_recuperacao_compartilhada
         if estado_frentes[banca]["em_recuperacao"]:
             recuperacoes_em_curso.add(banca)
         else:

@@ -1922,15 +1922,16 @@ def em_centavos(valor):
 
 
 def percentual_lucro_atual_locked():
-    """Lucro líquido acumulado dividido pelo saldo PRACTICE atual."""
-    if ultimo_saldo_demo is None:
+    """Variação do saldo atual em relação ao saldo PRACTICE inicial da gestão."""
+    if ultimo_saldo_demo is None or saldo_inicial_demo is None:
         return 0.0
     try:
-        saldo_brl = float(converter_conta_para_brl(ultimo_saldo_demo, api))
-        if not math.isfinite(saldo_brl) or saldo_brl <= 0:
+        saldo_atual = Decimal(str(ultimo_saldo_demo))
+        saldo_inicial = Decimal(str(saldo_inicial_demo))
+        if (not saldo_atual.is_finite() or not saldo_inicial.is_finite()
+                or saldo_inicial <= 0 or saldo_atual < 0):
             return 0.0
-        lucro_brl = int(lucro_liquido_pareado_centavos) / 100
-        return lucro_brl / saldo_brl
+        return float((saldo_atual - saldo_inicial) / saldo_inicial)
     except Exception:
         return 0.0
 
@@ -2235,7 +2236,7 @@ def snapshot_gestao_global():
             "quantidade_bancas": QTD_BANCAS,
             "quantidade_bancas_sinal_ativas": qtd_sinal_ativas,
             "faixa_lucro_percentual_atual": round(percentual_lucro_atual_locked() * 100, 2),
-            "faixas_bancas": "Até 5%: 3 bancas; acima de 5% e abaixo de 10%: 2; 10% ou mais: 1, com base no lucro líquido sobre saldo PRACTICE atual.",
+            "faixas_bancas": "Até 5% de variação sobre o saldo PRACTICE inicial: 3 bancas; acima de 5% e abaixo de 10%: 2; 10% ou mais: 1. As bancas reativam se o saldo cair para uma faixa inferior.",
             "bancas_sinal_ativas": bancas_sinal_ativas,
             "filtros_sinais": assertividade_filtros["filtros"],
             "filtro_lider": assertividade_filtros["filtro_lider"],
@@ -3618,7 +3619,7 @@ log.info(
 log.info("ENTRADA POR BANCA DE SINAL = 1%% do saldo (mín. R$ %.2f) | gales iniciais=%s | multiplicador=x%.1f", ENTRADA_MINIMA, GALES_INICIAIS, MULTIPLICADOR_GALE)
 
 log.info(
-    "GERENCIAMENTO | 3/2/1 bancas por faixa de lucro; cada sinal 1%% do saldo (mín. R$ %.2f), 2 gales x2; recuperação do déficit conjunto (mín. R$ %.2f), 2 gales x2; stop-win desativado | TIMEFRAMES: %s",
+    "GERENCIAMENTO | 3/2/1 bancas conforme saldo atual versus saldo inicial; cada sinal 1%% do saldo (mín. R$ %.2f), 2 gales x2; recuperação do déficit conjunto (mín. R$ %.2f), 2 gales x2; stop-win desativado | TIMEFRAMES: %s",
     ENTRADA_MINIMA, ENTRADA_MINIMA_RECUPERACAO_BRL,
     " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))
 )

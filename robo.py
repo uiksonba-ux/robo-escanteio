@@ -19,7 +19,7 @@ from iq_option_client import IQOptionClient
 # VERSÃO
 # ============================================================
 
-VERSAO = "BASKARAIDO-IQ-PRACTICE-2BANK-NEGATIVE-RECOVERY-MAIN-X3-RECOVERY-X2-GALE2"
+VERSAO = "BASKARAIDO-IQ-PRACTICE-2BANK-NEGATIVE-RECOVERY-MAIN-X2-RECOVERY-X2-GALE2-STOPWIN-10PCT"
 
 app = Flask(__name__)
 
@@ -177,10 +177,11 @@ TEMPO_BLOQUEIO = env_int(
 
 ENTRADA_MINIMA = 2.00
 
-MULTIPLICADOR_GALE = 3.0
+MULTIPLICADOR_GALE = 2.0
 PERCENTUAL_ENTRADA_PRINCIPAL = 0.01
-MULTIPLICADORES_POR_GALES = {nivel: 3.0 for nivel in range(3)}
-MULTIPLICADORES_POR_BANCA = {"BANCA 1": 3.0, "BANCA RECUPERACAO": 2.0}
+STOP_WIN_PERCENTUAL = Decimal("0.10")
+MULTIPLICADORES_POR_GALES = {nivel: 2.0 for nivel in range(3)}
+MULTIPLICADORES_POR_BANCA = {"BANCA 1": 2.0, "BANCA RECUPERACAO": 2.0}
 
 # Banca principal fixa em R$ 2 e banca de recuperação com déficit integral.
 RECUPERACAO_ATE_WIN = False
@@ -195,7 +196,7 @@ PORTFOLIO_EXPIRY_GRACE_SECONDS = 300
 
 QTD_BANCAS = 2
 ENTRADA_BASE_BRL = 2.00
-EXPOSICAO_MAXIMA_SINAL_BRL = ENTRADA_BASE_BRL * sum(3.0 ** nivel for nivel in range(MAX_GALES + 1))
+EXPOSICAO_MAXIMA_SINAL_BRL = ENTRADA_BASE_BRL * sum(MULTIPLICADORES_POR_BANCA[BANCA_PRINCIPAL] ** nivel for nivel in range(MAX_GALES + 1))
 ENTRADA_COMPARTILHADA_INICIAL_BRL = 2.00
 ENTRADA_PERCENTUAL = 0.0
 entrada_compartilhada_total_brl = ENTRADA_COMPARTILHADA_INICIAL_BRL
@@ -208,7 +209,6 @@ stop_win_pareado_pendente = False
 pares_compartilhados = {}
 META_LUCRO_BRL = 0.00
 META_LUCRO_OPERACAO_BRL = 0.00
-STOP_WIN_BRL = 10.00
 LIMIAR_RECUPERACAO_COMPARTILHADA_CENTAVOS = 0
 ENTRADA_MINIMA_RECUPERACAO_BRL = 2.00
 
@@ -702,11 +702,11 @@ def conectar():
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
             f"💰 Entrada principal: 1% do saldo atual (mín. R$ 2); recuperação usa 100% do déficit (mín. R$ 2)\n"
             "🛡 Pré-stop loss desativado\n"
-            f"📈 Principal: 1% do saldo atual (mín. R$ 2), 2 gales x3; recuperação condicional, 2 gales x2.\n"
+            f"📈 Principal: 1% do saldo atual (mín. R$ 2), 2 gales x2; recuperação condicional, 2 gales x2.\n"
             "🔁 As bancas elegíveis seguem o mesmo sinal do filtro líder.\n"
             "📊 Déficit acumulado é a entrada da recuperação, com mínimo de R$ 2.\n"
             
-            f"🏁 Stop-win: R$ {STOP_WIN_BRL:.2f}; reinicia a banca\n"
+            f"🏁 Stop-win: 10% do saldo PRACTICE atual; reinicia o ciclo\n"
             "⏳ Aguardar o vencimento do contrato para liquidar"
         )
         return True
@@ -1950,8 +1950,9 @@ def atualizar_modo_recuperacao_locked():
     if deficit > 0:
         recuperacoes_em_curso.add(BANCA_RECUPERACAO)
     ocupadas = bool(bancas_recuperacao_ocupadas_locked())
-    if (not ocupadas
-            and lucro_liquido_pareado_centavos >= em_centavos(STOP_WIN_BRL)):
+    meta_stop_win_brl = obter_stop_win_brl()
+    if (not ocupadas and meta_stop_win_brl > 0
+            and lucro_liquido_pareado_centavos >= em_centavos(meta_stop_win_brl)):
         stop_win_pareado_pendente = True
 
 
@@ -2052,9 +2053,28 @@ def obter_limite_pre_stop_loss_brl(saldo=None):
     ))
 
 
+def obter_stop_win_brl(saldo_conta=None, cliente=None):
+    """Calcula 10% do saldo PRACTICE atual, convertido para BRL."""
+    cliente = cliente or api or _cliente_conectando
+    if saldo_conta is None:
+        saldo_conta = ultimo_saldo_demo
+    if saldo_conta is None:
+        return 0.0
+    try:
+        saldo_brl = Decimal(str(converter_conta_para_brl(saldo_conta, cliente)))
+        if not saldo_brl.is_finite() or saldo_brl < 0:
+            return 0.0
+        meta = (saldo_brl * STOP_WIN_PERCENTUAL).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        return float(meta)
+    except Exception:
+        return 0.0
+
+
 def obter_stop_win_conta():
-    """Converte o stop-win de BRL para a moeda da conta IQ Option PRACTICE."""
-    return converter_brl_para_conta(STOP_WIN_BRL)
+    """Converte 10% do saldo PRACTICE atual para a moeda da conta."""
+    return converter_brl_para_conta(obter_stop_win_brl())
 
 
 def pre_stop_loss_atingido(perda_confirmada, proxima_entrada=0.0, saldo=None):
@@ -2137,7 +2157,8 @@ def snapshot_gestao_global():
         entradas_brl = {BANCA_PRINCIPAL: entrada_principal_brl, BANCA_RECUPERACAO: entrada_recuperacao}
         membros_ativos = [BANCA_PRINCIPAL] + ([BANCA_RECUPERACAO] if deficit_brl > 0 else [])
         entrada_total = sum(entradas_brl[b] for b in membros_ativos)
-        exposicao_maxima = entrada_principal_brl * sum(3.0 ** n for n in range(MAX_GALES + 1))
+        multiplicador_principal = MULTIPLICADORES_POR_BANCA.get(BANCA_PRINCIPAL, MULTIPLICADOR_GALE)
+        exposicao_maxima = entrada_principal_brl * sum(multiplicador_principal ** n for n in range(MAX_GALES + 1))
         if deficit_brl > 0:
             exposicao_maxima += entrada_recuperacao * sum(2.0 ** n for n in range(MAX_GALES + 1))
         return {
@@ -2153,9 +2174,9 @@ def snapshot_gestao_global():
             "entrada_minima_brl": ENTRADA_MINIMA,
             "moeda_entrada": getattr(api, "currency", "BRL"),
             "meta_lucro_brl": META_LUCRO_BRL,
-            "stop_win_brl": STOP_WIN_BRL,
+            "stop_win_brl": obter_stop_win_brl(),
             "stop_win_conta": obter_stop_win_conta(),
-            "regra_stop_win": f"Ao atingir R$ {STOP_WIN_BRL:.2f} de lucro líquido na sessão, as bancas reiniciam.",
+            "regra_stop_win": "Ao atingir lucro líquido equivalente a 10% do saldo PRACTICE atual, as bancas reiniciam.",
             "entrada_percentual": 1.0,
             "entrada_percentual_principal": 1.0,
             "entrada_minima_principal_brl": ENTRADA_MINIMA,
@@ -2174,10 +2195,10 @@ def snapshot_gestao_global():
             "recuperacoes_em_curso": sorted(recuperacoes_em_curso),
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "Banca 1: 1% do saldo PRACTICE atual (mínimo R$ 2) e dois gales x3. Recuperação: déficit integral (mínimo R$ 2), dois gales x2.",
+            "regra_gales": "Banca 1: 1% do saldo PRACTICE atual (mínimo R$ 2) e dois gales x2. Recuperação: déficit integral (mínimo R$ 2), dois gales x2.",
             "gales_sem_limite": False,
             "max_gales_por_banca": 2,
-            "multiplicador_gale": MULTIPLICADOR_GALE,
+            "multiplicador_gale": MULTIPLICADORES_POR_BANCA.get(BANCA_PRINCIPAL, MULTIPLICADOR_GALE),
             "multiplicadores_por_banca": MULTIPLICADORES_POR_BANCA,
             "direcao_por_banca": {b: "segue o mesmo sinal; gales mantêm a direção" for b in BANCAS},
             "recuperacao_por_dobra": False,
@@ -2195,9 +2216,9 @@ def snapshot_gestao_global():
             "gale_atual_por_banca": {b: GALES_INICIAIS for b in BANCAS},
             "prejuizo_por_banca": recuperacao_compartilhada_por_banca_locked(),
             "sequencia_gales": list(range(GALES_INICIAIS + 1)),
-            "entradas_por_gale": {n: round(entrada_principal_brl * 3.0 ** n, 2) for n in range(GALES_INICIAIS + 1)},
+            "entradas_por_gale": {n: round(entrada_principal_brl * multiplicador_principal ** n, 2) for n in range(GALES_INICIAIS + 1)},
             "entradas_por_gale_por_banca": {
-                BANCA_PRINCIPAL: {n: round(entrada_principal_brl * 3.0 ** n, 2) for n in range(GALES_INICIAIS + 1)},
+                BANCA_PRINCIPAL: {n: round(entrada_principal_brl * multiplicador_principal ** n, 2) for n in range(GALES_INICIAIS + 1)},
                 BANCA_RECUPERACAO: {n: round(entrada_recuperacao * 2.0 ** n, 2) for n in range(GALES_INICIAIS + 1)},
             },
             "quantidade_bancas": QTD_BANCAS,
@@ -2774,6 +2795,7 @@ def reservar_banca_sinal(ativo, direcao_sinal, score, timeframe, expiracao, filt
         return None
     stop_win_reiniciado = False
     lucro_stop_win_brl = 0.0
+    meta_stop_win_brl = obter_stop_win_brl(saldo_conta, api)
     with estado_lock:
         atualizar_modo_recuperacao_locked()
         if stop_win_pareado_pendente:
@@ -2846,8 +2868,8 @@ def reservar_banca_sinal(ativo, direcao_sinal, score, timeframe, expiracao, filt
                 em_recuperacao=(banca == BANCA_RECUPERACAO))
         ativos_em_uso.add(ativo)
     if stop_win_reiniciado:
-        log.info("STOP WIN | lucro=R$ %.2f | meta=R$ %.2f | duas bancas reiniciadas", lucro_stop_win_brl, STOP_WIN_BRL)
-        telegram(f"🏁 STOP-WIN R$ {STOP_WIN_BRL:.2f} atingido. Operações reiniciadas: principal com 1% do saldo (mín. R$ 2) e recuperação condicional. IQ Option PRACTICE")
+        log.info("STOP WIN | lucro=R$ %.2f | meta=10%% do saldo PRACTICE (R$ %.2f) | ciclo reiniciado", lucro_stop_win_brl, meta_stop_win_brl)
+        telegram(f"🏁 STOP-WIN de 10% do saldo PRACTICE (R$ {meta_stop_win_brl:.2f}) atingido. Ciclo reiniciado: principal com 1% do saldo (mín. R$ 2), gales x2 e recuperação condicional. IQ Option PRACTICE")
     return membros
 
 def disparar_sinal(ativo, direcao, score, timeframe, expiracao, filtro=None):
@@ -3564,8 +3586,8 @@ log.info(
 log.info("ENTRADA PRINCIPAL = R$ %.2f | gales iniciais=%s | multiplicador=x%.1f", entrada_base_atual_brl, GALES_INICIAIS, MULTIPLICADOR_GALE)
 
 log.info(
-    "GERENCIAMENTO | principal 1%% do saldo (mín. R$ %.2f) + 2 gales x3; recuperação = déficit (mín. R$ %.2f) + 2 gales x2 | stop-win R$ %.2f | TIMEFRAMES: %s",
-    ENTRADA_MINIMA, ENTRADA_MINIMA_RECUPERACAO_BRL, STOP_WIN_BRL,
+    "GERENCIAMENTO | principal 1%% do saldo (mín. R$ %.2f) + 2 gales x2; recuperação = déficit (mín. R$ %.2f) + 2 gales x2 | stop-win 10%% do saldo PRACTICE atual | TIMEFRAMES: %s",
+    ENTRADA_MINIMA, ENTRADA_MINIMA_RECUPERACAO_BRL,
     " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))
 )
 
@@ -3575,8 +3597,7 @@ log.info(
 )
 
 log.info(
-    "DISTRIBUICAO = filtro líder compartilha o sinal com a banca principal e, se houver déficit, a banca de recuperação; gales mantêm direção; stop-win R$ %.2f",
-    STOP_WIN_BRL,
+    "DISTRIBUICAO = filtro líder compartilha o sinal com a banca principal e, se houver déficit, a banca de recuperação; gales mantêm direção; stop-win 10%% do saldo PRACTICE atual",
 )
 
 log.info(

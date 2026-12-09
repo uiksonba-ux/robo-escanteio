@@ -193,6 +193,10 @@ PORTFOLIO_EXPIRY_GRACE_SECONDS = 300
 
 QTD_BANCAS = 10
 ENTRADA_BASE_BRL = 2.00
+EXPOSICAO_MAXIMA_SINAL_BRL = (
+    QTD_BANCAS * ENTRADA_BASE_BRL
+    * sum(MULTIPLICADOR_GALE ** nivel for nivel in range(MAX_GALES + 1))
+)
 ENTRADA_COMPARTILHADA_INICIAL_BRL = 2.00
 ENTRADA_PERCENTUAL = 0.0
 entrada_compartilhada_total_brl = ENTRADA_COMPARTILHADA_INICIAL_BRL
@@ -681,6 +685,7 @@ def conectar():
             "🏦 Dez bancas seguem o mesmo sinal real do filtro líder\n"
             f"⏱ {' · '.join(f'M{tf}' for tf in sorted(TIMEFRAMES))} | Opções digitais CALL/PUT\n"
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
+            f"💰 Saldo mínimo para bancar as 10 entradas e 2 gales: R$ {EXPOSICAO_MAXIMA_SINAL_BRL:.2f}\n"
             "🛡 Pré-stop loss desativado\n"
             f"📈 Entrada: R$ {ENTRADA_BASE_BRL:.2f} por banca, 2 gales fixos x{MULTIPLICADOR_GALE:.0f}.\n"
             "🔁 As 10 bancas seguem o mesmo sinal escolhido pelo filtro líder.\n"
@@ -2095,6 +2100,8 @@ def snapshot_gestao_global():
         return {
             "entrada_base": obter_entrada_base(banca=banca),
             "entrada_total_compartilhada_brl": ENTRADA_BASE_BRL * QTD_BANCAS,
+            "exposicao_maxima_sinal_brl": EXPOSICAO_MAXIMA_SINAL_BRL,
+            "saldo_minimo_para_sequencia_completa_brl": EXPOSICAO_MAXIMA_SINAL_BRL,
             "entrada_por_banca_brl": ENTRADA_BASE_BRL,
             "entradas_por_banca_brl": {b: ENTRADA_BASE_BRL for b in BANCAS},
             "entrada_base_usd": None,
@@ -2707,13 +2714,15 @@ def reservar_banca_sinal(ativo, direcao_sinal, score, timeframe, expiracao, filt
         log.info("SINAL ADIADO | motivo=saldo_practice_indisponivel")
         return None
     try:
-        total_base_conta = converter_brl_para_conta(ENTRADA_BASE_BRL * QTD_BANCAS, api)
+        entrada_base_conta = converter_brl_para_conta(ENTRADA_BASE_BRL, api)
+        multiplicador_total = sum(MULTIPLICADOR_GALE ** nivel for nivel in range(MAX_GALES + 1))
+        exposicao_maxima_conta = round(QTD_BANCAS * entrada_base_conta * multiplicador_total, 2)
     except Exception:
         log.info("SINAL ADIADO | motivo=conversao_entrada_indisponivel")
         return None
-    if float(saldo_conta) + 1e-9 < float(total_base_conta):
-        log.info("SINAL ADIADO | motivo=saldo_insuficiente_grupo | requerido=%.2f | saldo=%.2f | moeda=%s",
-                 total_base_conta, saldo_conta, getattr(api, "currency", "BRL"))
+    if float(saldo_conta) + 1e-9 < exposicao_maxima_conta:
+        log.info("SINAL ADIADO | motivo=saldo_insuficiente_para_sequencia_completa | requerido=%.2f | saldo=%.2f | moeda=%s",
+                 exposicao_maxima_conta, saldo_conta, getattr(api, "currency", "BRL"))
         return None
 
     stop_win_reiniciado = False

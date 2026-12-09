@@ -308,6 +308,42 @@ def obter_entrada_base(saldo=None, banca=None):
     valor_brl = obter_entrada_base_brl(saldo, api or _cliente_conectando, banca)
     return converter_brl_para_conta(valor_brl, api or _cliente_conectando)
 
+
+
+# TIMEFRAMES
+# ============================================================
+
+# M4 and M6-M9 are aggregated from complete M1 candles because IQ Option
+# does not offer those candle granularities directly.
+_TIMEFRAMES_NATIVOS = {1}
+TIMEFRAMES = {
+    timeframe: {
+        "segundos": timeframe * 60,
+        "expiracao": timeframe,
+        "granularidade_candles": (
+            timeframe * 60 if timeframe in _TIMEFRAMES_NATIVOS else 60
+        ),
+        "quantidade_candles": (
+            100 if timeframe in _TIMEFRAMES_NATIVOS else timeframe * 61
+        ),
+        "agrupar_minutos": (
+            1 if timeframe in _TIMEFRAMES_NATIVOS else timeframe
+        ),
+    }
+    for timeframe in (1,)
+}
+
+
+# ============================================================
+# BANCAS
+# ============================================================
+
+BANCAS = ["BANCA 1", "BANCA RECUPERACAO"]
+BANCA_PRINCIPAL = BANCAS[0]
+BANCA_RECUPERACAO = BANCAS[1]
+BANCAS_RECUPERACAO = [BANCA_RECUPERACAO]
+
+
 def direcao_inicial_banca(banca, direcao_sinal):
     del banca
     return str(direcao_sinal).strip().lower()

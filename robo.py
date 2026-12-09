@@ -1110,7 +1110,7 @@ def agrupar_candles(candles, minutos):
 # ============================================================
 
 # Três filtros independentes, avaliados em previsões virtuais por candle.
-FILTROS_NOMES = ("TENDENCIA_EMA", "MOMENTUM_RSI", "ROMPIMENTO_MACD")
+FILTROS_NOMES = ("TENDENCIA_EMA", "MOMENTUM_RSI", "MACD_MOMENTO")
 FILTROS_MIN_AMOSTRAS = 20
 FILTROS_JANELA = 100
 FILTROS_ACERTO_MINIMO = 0.55
@@ -1141,11 +1141,14 @@ def snapshot_filtros():
 
 
 def analisar(candles, ativo=None, timeframe=None):
-    if len(candles) < 60:
+    # A última vela recebida pode ainda estar aberta: só pontua velas fechadas.
+    if len(candles) < 61:
         return None
-
-    closes = [float(c["close"]) for c in candles]
-    ultimo = candles[-1]
+    velas_fechadas = candles[:-1]
+    closes = [float(c["close"]) for c in velas_fechadas]
+    if len(closes) < 60:
+        return None
+    ultimo = velas_fechadas[-1]
     preco = closes[-1]
 
     ema20, ema50 = ema(closes, 20), ema(closes, 50)
@@ -1165,19 +1168,17 @@ def analisar(candles, ativo=None, timeframe=None):
             direcao_rsi = "put"
 
     valor_macd = macd(closes)
-    janela_break = candles[-11:-1]
-    topo = max(float(c["max"]) for c in janela_break)
-    fundo = min(float(c["min"]) for c in janela_break)
-    direcao_rompimento = None
-    if valor_macd is not None and valor_macd > 0 and preco > topo:
-        direcao_rompimento = "call"
-    elif valor_macd is not None and valor_macd < 0 and preco < fundo:
-        direcao_rompimento = "put"
+    direcao_macd = None
+    if valor_macd is not None:
+        if valor_macd > 0:
+            direcao_macd = "call"
+        elif valor_macd < 0:
+            direcao_macd = "put"
 
     previsoes = {
         "TENDENCIA_EMA": direcao_ema,
         "MOMENTUM_RSI": direcao_rsi,
-        "ROMPIMENTO_MACD": direcao_rompimento,
+        "MACD_MOMENTO": direcao_macd,
     }
     chave = (str(ativo or "SEM_ATIVO").upper(), int(timeframe or 1))
     timestamp = ultimo.get("from", ultimo.get("timestamp", ultimo.get("to")))
@@ -3497,21 +3498,21 @@ log.info(
 log.info("ENTRADA INICIAL = R$ %.2f | gales iniciais=%s | multiplicador=x%.1f", entrada_base_atual_brl, GALES_INICIAIS, MULTIPLICADOR_GALE)
 
 log.info(
-    "GERENCIAMENTO | uma banca | entrada R$ %.2f | começa com 0 gale | loss +2 gales, win -1 | "
-    "multiplicador x%.1f | recuperação desativada | stop-win R$ %.2f reinicia a banca | TIMEFRAMES: %s",
-    ENTRADA_BASE_BRL, MULTIPLICADOR_GALE, STOP_WIN_BRL,
+    "GERENCIAMENTO | %s bancas | entrada R$ %.2f cada | 2 gales fixos | "
+    "multiplicador x%.1f | sem recuperação | stop-win R$ %.2f reinicia o grupo | TIMEFRAMES: %s",
+    QTD_BANCAS, ENTRADA_BASE_BRL, MULTIPLICADOR_GALE, STOP_WIN_BRL,
     " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))
 )
 
 log.info(
-    "FILTROS | SCORE_MIN=%s | DIFERENCA_MINIMA=%s",
-    SCORE_MIN,
-    DIFERENCA_MINIMA
+    "FILTROS ADAPTATIVOS | nomes=%s | amostras_minimas=%s | acerto_minimo=%.0f%% | janela=%s",
+    FILTROS_NOMES, FILTROS_MIN_AMOSTRAS, FILTROS_ACERTO_MINIMO * 100, FILTROS_JANELA
 )
 
 log.info(
-    "DISTRIBUIÇÃO = uma banca segue o sinal real; gales mantêm a direção; stop-win R$ %.2f",
-    STOP_WIN_BRL,
+    "DISTRIBUICAO = filtro líder escolhe um sinal compartilhado pelas %s bancas; "
+    "gales mantêm direção; stop-win R$ %.2f",
+    QTD_BANCAS, STOP_WIN_BRL,
 )
 
 log.info(

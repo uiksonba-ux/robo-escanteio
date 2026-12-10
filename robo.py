@@ -182,7 +182,7 @@ PERCENTUAL_ENTRADA_PRINCIPAL = 0.0
 MULTIPLICADORES_POR_GALES = {nivel: 2.0 for nivel in range(2)}
 MULTIPLICADORES_POR_BANCA = {"BANCA 1": 2.0, "BANCA RECUPERACAO": 2.0}
 
-# Três bancas de sinais operam separadas; a recuperação compartilha o déficit total.
+# Uma banca principal opera sinais; a banca separada recupera o déficit líquido da Banca 1.
 RECUPERACAO_ATE_WIN = False
 GALES_INICIAIS = 1
 GALES_MINIMOS = 1
@@ -2207,7 +2207,7 @@ def snapshot_gestao_global():
             "reinicializacao_gales_por_contagem": False,
             "regra_gales": "Banca 1: entrada fixa de R$ 2 e 1 gale x2. Banca de Recuperação: déficit líquido da Banca 1 (mínimo R$ 2) e 1 gale x2.",
             "gales_sem_limite": False,
-            "max_gales_por_banca": 2,
+            "max_gales_por_banca": MAX_GALES,
             "multiplicador_gale": MULTIPLICADORES_POR_BANCA.get(BANCA_PRINCIPAL, MULTIPLICADOR_GALE),
             "multiplicadores_por_banca": MULTIPLICADORES_POR_BANCA,
             "direcao_por_banca": {b: ("sinal próprio do filtro selecionado" if b in BANCAS_SINAL else "sinal do filtro líder; gales mantêm direção") for b in BANCAS},
@@ -3618,7 +3618,6 @@ log.info("ENTRADA BANCA 1 = R$ %.2f | gales iniciais=%s | multiplicador=x%.1f", 
 
 log.info(
     "GERENCIAMENTO | uma banca principal de R$ 2, 1 gale x2; banca de recuperação com 100%% do déficit líquido da Banca 1 e 1 gale x2; sem stop-win/stop-loss | TIMEFRAMES: %s",
-    
     " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))
 )
 

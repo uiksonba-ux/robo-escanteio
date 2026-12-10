@@ -182,7 +182,7 @@ PERCENTUAL_ENTRADA_PRINCIPAL = 0.0
 MULTIPLICADORES_POR_GALES = {nivel: 2.0 for nivel in range(2)}
 MULTIPLICADORES_POR_BANCA = {"BANCA 1": 2.0, "BANCA RECUPERACAO": 2.0}
 
-# Uma banca principal opera sinais; a banca separada recupera o déficit líquido da Banca 1.
+# Uma banca principal opera sinais; a banca de recuperação quita losses pendentes da Banca 1.
 RECUPERACAO_ATE_WIN = False
 GALES_INICIAIS = 1
 GALES_MINIMOS = 1
@@ -202,7 +202,9 @@ ENTRADA_PERCENTUAL = 0.0
 entrada_compartilhada_total_brl = ENTRADA_COMPARTILHADA_INICIAL_BRL
 entrada_base_atual_brl = ENTRADA_BASE_BRL
 entrada_compartilhada_inicializada = False
-divida_recuperacao_compartilhada_centavos = 0
+divida_recuperacao_compartilhada_centavos = int(round(env_float(
+    "BOOTSTRAP_DIVIDA_RECUPERACAO_BRL", 0.0, 0.0
+) * 100))
 perdas_brutas_banca1_centavos = int(round(env_float(
     "BOOTSTRAP_PERDAS_BRUTAS_BANCA1_BRL", 0.0, 0.0
 ) * 100))
@@ -1955,8 +1957,8 @@ def quantidade_bancas_sinal_por_faixa_locked():
 
 
 def saldo_negativo_sessao_brl_locked():
-    """Loss bruto acumulado da Banca 1, abatido apenas pelo lucro líquido da recuperação."""
-    return max(0, perdas_brutas_banca1_centavos - resultado_liquido_recuperacao_centavos) / 100
+    """Retorna o prejuízo da Banca 1 ainda não recuperado."""
+    return max(0, int(divida_recuperacao_compartilhada_centavos)) / 100
 
 
 def entrada_por_banca_brl_locked(banca):
@@ -2218,7 +2220,7 @@ def snapshot_gestao_global():
             "recuperacoes_em_curso": sorted(recuperacoes_em_curso),
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "Banca 1: entrada fixa de R$ 2 e 1 gale x2. Recuperação: losses brutos acumulados da Banca 1, sem descontar wins da Banca 1; lucros líquidos da recuperação reduzem a dívida. Um gale x2.",
+            "regra_gales": "Banca 1: entrada fixa de R$ 2 e 1 gale x2. Recuperação: losses ainda pendentes da Banca 1 (mínimo R$ 2); resultado líquido da recuperação abate somente a dívida atual. Um gale x2.",
             "gales_sem_limite": False,
             "max_gales_por_banca": MAX_GALES,
             "multiplicador_gale": MULTIPLICADORES_POR_BANCA.get(BANCA_PRINCIPAL, MULTIPLICADOR_GALE),
@@ -2524,7 +2526,7 @@ def registrar_resultado_ordem(order_id, resultado, lucro):
 
 def registrar_resultado_entrada_compartilhada(pair_id, banca, resultado_centavos):
     """Soma os resultados das bancas da mesma rodada, com sinais próprios, no saldo da sessão."""
-    global lucro_liquido_pareado_centavos, divida_recuperacao_compartilhada_centavos
+    global lucro_liquido_pareado_centavos
     if not pair_id:
         return
     with estado_lock:
@@ -2544,8 +2546,7 @@ def registrar_resultado_entrada_compartilhada(pair_id, banca, resultado_centavos
             return
         resultado_total = sum(trade["resultados"][membro] for membro in membros)
         lucro_liquido_pareado_centavos += resultado_total
-        divida_recuperacao_compartilhada_centavos = max(0, -lucro_liquido_pareado_centavos)
-        deficit_brl = divida_recuperacao_compartilhada_centavos / 100
+        deficit_brl = saldo_negativo_sessao_brl_locked()
         for nome in BANCAS:
             estado_frentes[nome]["recuperacao_pendente"] = deficit_brl if nome == BANCA_RECUPERACAO else 0.0
             estado_frentes[nome]["em_recuperacao"] = nome == BANCA_RECUPERACAO and deficit_brl > 0
@@ -2570,8 +2571,16 @@ def finalizar_operacao_global(banca):
             resultado_operacao = contexto["resultado_centavos"]
             if banca == BANCA_RECUPERACAO:
                 try:
-                    resultado_liquido_recuperacao_centavos += em_centavos(
+                    resultado_recuperacao_brl_centavos = em_centavos(
                         converter_conta_para_brl(resultado_operacao / 100.0, api)
+                    )
+                    resultado_liquido_recuperacao_centavos += resultado_recuperacao_brl_centavos
+                    # Lucros da recuperação quitam apenas a dívida atual; perdas aumentam
+                    # a dívida. Crédito excedente não fica acumulado para perdas futuras.
+                    divida_recuperacao_compartilhada_centavos = max(
+                        0,
+                        int(divida_recuperacao_compartilhada_centavos)
+                        - resultado_recuperacao_brl_centavos,
                     )
                 except Exception as erro:
                     log.error("RESULTADO RECUPERACAO SEM CONVERSAO | tipo=%s", type(erro).__name__)
@@ -2589,9 +2598,13 @@ def finalizar_operacao_global(banca):
                         str(dados.get("direcao") or "").strip().lower(),
                     )
                     try:
-                        perdas_brutas_banca1_centavos += em_centavos(
+                        perda_banca1_brl_centavos = em_centavos(
                             converter_conta_para_brl(abs(resultado_operacao) / 100.0, api)
                         )
+                        perdas_brutas_banca1_centavos += perda_banca1_brl_centavos
+                        # Cada ciclo perdido da Banca 1 abre dívida pelo loss bruto,
+                        # mesmo que a banca tivesse lucro acumulado antes dele.
+                        divida_recuperacao_compartilhada_centavos += perda_banca1_brl_centavos
                     except Exception as erro:
                         log.error("LOSS BRUTO BANCA 1 SEM CONVERSAO | tipo=%s", type(erro).__name__)
             local = em_centavos(dados["resultado_liquido"]) + resultado_operacao
@@ -3653,7 +3666,7 @@ log.info(
 log.info("ENTRADA BANCA 1 = R$ %.2f | gales iniciais=%s | multiplicador=x%.1f", ENTRADA_BASE_BRL, GALES_INICIAIS, MULTIPLICADOR_GALE)
 
 log.info(
-    "GERENCIAMENTO | uma banca principal de R$ 2, 1 gale x2; banca de recuperação com 100%% do déficit líquido da Banca 1 e 1 gale x2; sem stop-win/stop-loss | TIMEFRAMES: %s",
+    "GERENCIAMENTO | uma banca principal de R$ 2, 1 gale x2; recuperação pelo saldo pendente dos losses brutos da Banca 1, abatendo apenas lucros da recuperação posteriores ao loss; 1 gale x2; sem stop-win/stop-loss | TIMEFRAMES: %s",
     " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))
 )
 

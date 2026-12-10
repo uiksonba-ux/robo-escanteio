@@ -209,6 +209,7 @@ perdas_brutas_banca1_centavos = int(round(env_float(
 resultado_liquido_recuperacao_centavos = int(round(env_float(
     "BOOTSTRAP_RESULTADO_RECUPERACAO_BRL", 0.0, 0.0
 ) * 100))
+ultimo_sinal_perdedor_banca1 = None  # (ativo, direção), para exigir um próximo sinal distinto
 modo_recuperacao_compartilhada = False
 lucro_liquido_pareado_centavos = 0
 pares_compartilhados = {}
@@ -1983,13 +1984,13 @@ def atualizar_modo_recuperacao_locked():
 
 
 def bancas_ativas_locked():
+    """Libera somente uma banca: recuperação com déficit, senão Banca 1."""
     atualizar_modo_recuperacao_locked()
     if bancas_recuperacao_ocupadas_locked():
         return []
-    ativas = list(BANCAS_SINAL[:quantidade_bancas_sinal_por_faixa_locked()])
     if saldo_negativo_sessao_brl_locked() > 0:
-        ativas.append(BANCA_RECUPERACAO)
-    return ativas
+        return [BANCA_RECUPERACAO]
+    return [BANCA_PRINCIPAL]
 
 
 def prejuizo_global_atual():
@@ -2551,7 +2552,7 @@ def finalizar_operacao_global(banca):
     """Fecha a operação e atualiza o P&L individual e global."""
     global resultado_global_centavos, vitorias_progressao, perdas_progressao
     global perdas_brutas_banca1_centavos, resultado_liquido_recuperacao_centavos
-    global divida_recuperacao_compartilhada_centavos
+    global divida_recuperacao_compartilhada_centavos, ultimo_sinal_perdedor_banca1
     with estado_lock:
         contexto = operacoes_ativas.get(banca)
         if contexto is None or estado_frentes[banca]["envio_indeterminado"] or any(o["banca"] == banca for o in ordens_pendentes.values()):
@@ -2577,6 +2578,10 @@ def finalizar_operacao_global(banca):
                 perdas_progressao += 1
                 atualizar_progressao_gale(banca, 0, "loss")
                 if banca == BANCA_PRINCIPAL:
+                    ultimo_sinal_perdedor_banca1 = (
+                        str(contexto.get("ativo") or dados.get("ativo") or "").strip().upper(),
+                        str(dados.get("direcao") or "").strip().lower(),
+                    )
                     try:
                         perdas_brutas_banca1_centavos += em_centavos(
                             converter_conta_para_brl(abs(resultado_operacao) / 100.0, api)
@@ -2810,7 +2815,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao, filtro=Non
 
 
 def reservar_bancas_sinais(ativo, candidatos, timeframe, expiracao):
-    """Reserva uma banca por filtro elegível e a recuperação sobre o déficit agregado."""
+    """Reserva apenas a Banca 1 ou a Recuperação, nunca as duas em paralelo."""
     global entrada_compartilhada_total_brl, entrada_base_atual_brl
     global divida_recuperacao_compartilhada_centavos, modo_recuperacao_compartilhada
     ativo = str(ativo).strip().upper()
@@ -2834,7 +2839,6 @@ def reservar_bancas_sinais(ativo, candidatos, timeframe, expiracao):
         if not math.isfinite(saldo_conta) or saldo_conta < 0:
             raise ValueError("saldo inválido")
         entrada_principal_brl = calcular_entrada_principal_brl(saldo_conta, api)
-        entrada_principal_conta = converter_brl_para_conta(entrada_principal_brl, api)
         minimo_conta = converter_brl_para_conta(ENTRADA_MINIMA, api)
     except Exception:
         log.info("SINAL ADIADO | motivo=saldo_ou_conversao_indisponivel")
@@ -2845,83 +2849,83 @@ def reservar_bancas_sinais(ativo, candidatos, timeframe, expiracao):
         atualizar_modo_recuperacao_locked()
         if bancas_recuperacao_ocupadas_locked() or ativo in ativos_em_uso:
             return {}
-        qtd_desejada = quantidade_bancas_sinal_por_faixa_locked()
-        bancos_disponiveis = BANCAS_SINAL[:qtd_desejada]
-        selecionados = candidatos_validos[:len(bancos_disponiveis)]
-        while selecionados and entrada_principal_conta * len(selecionados) > saldo_conta + 1e-9:
-            selecionados.pop()
-        if not selecionados or entrada_principal_conta + 1e-9 < minimo_conta:
-            log.info("SINAL ADIADO | motivo=saldo_insuficiente_bancas_sinal")
-            return {}
-
-        bancos_operacionais = bancos_disponiveis[:len(selecionados)]
-        membros = list(bancos_operacionais)
-        entradas = {banca: entrada_principal_brl for banca in bancos_operacionais}
-        prejuizos = {banca: 0.0 for banca in bancos_operacionais}
-        sinais_por_banca = {
-            banca: candidato for banca, candidato in zip(bancos_operacionais, selecionados)
-        }
 
         deficit_brl = saldo_negativo_sessao_brl_locked()
-        if deficit_brl > 0:
-            stake_recuperacao_brl = max(ENTRADA_MINIMA_RECUPERACAO_BRL, deficit_brl)
-            try:
-                stake_recuperacao_conta = converter_brl_para_conta(stake_recuperacao_brl, api)
-            except Exception:
-                stake_recuperacao_conta = float("inf")
-            total_operacionais_conta = entrada_principal_conta * len(bancos_operacionais)
-            if (total_operacionais_conta + stake_recuperacao_conta <= saldo_conta + 1e-9
-                    and stake_recuperacao_conta + 1e-9 >= minimo_conta):
-                membros.append(BANCA_RECUPERACAO)
-                entradas[BANCA_RECUPERACAO] = stake_recuperacao_brl
-                prejuizos[BANCA_RECUPERACAO] = deficit_brl
-                sinais_por_banca[BANCA_RECUPERACAO] = selecionados[0]
-            else:
-                log.warning(
-                    "BANCA DE RECUPERACAO ADIADA | motivo=saldo_insuficiente | "
-                    "deficit_brl=%.2f | entrada_brl=%.2f | saldo_conta=%.2f | moeda=%s",
-                    deficit_brl, stake_recuperacao_brl, saldo_conta, getattr(api, "currency", "BRL")
-                )
+        banca = BANCA_RECUPERACAO if deficit_brl > 0 else BANCA_PRINCIPAL
+        stake_brl = (
+            max(ENTRADA_MINIMA_RECUPERACAO_BRL, deficit_brl)
+            if banca == BANCA_RECUPERACAO else entrada_principal_brl
+        )
+        try:
+            stake_conta = converter_brl_para_conta(stake_brl, api)
+        except Exception:
+            log.info("SINAL ADIADO | motivo=conversao_entrada_indisponivel")
+            return {}
 
-        total_brl = sum(entradas.values())
-        pair_id = f"{time.monotonic_ns()}:{ativo}:BANKS"
+        if stake_conta + 1e-9 < minimo_conta or stake_conta > saldo_conta + 1e-9:
+            log.warning(
+                "SINAL ADIADO | motivo=saldo_insuficiente | banca=%s | entrada_brl=%.2f | saldo_conta=%.2f",
+                banca, stake_brl, saldo_conta,
+            )
+            return {}
+
+        # A recuperação precisa aguardar o fechamento do ciclo perdido e usar
+        # outro evento de sinal (ativo/direção diferente do último loss da Banca 1).
+        candidato_escolhido = None
+        for candidato in candidatos_validos:
+            sinal = (ativo, str(candidato.get("direcao", "")).strip().lower())
+            if banca == BANCA_RECUPERACAO and sinal == ultimo_sinal_perdedor_banca1:
+                continue
+            candidato_escolhido = candidato
+            break
+        if candidato_escolhido is None:
+            log.info(
+                "SINAL ADIADO | motivo=recuperacao_aguarda_sinal_diferente | ativo=%s",
+                ativo,
+            )
+            return {}
+
+        membros = [banca]
+        entradas = {banca: stake_brl}
+        prejuizos = {banca: deficit_brl if banca == BANCA_RECUPERACAO else 0.0}
+        sinais_por_banca = {banca: candidato_escolhido}
+        total_brl = stake_brl
+        pair_id = f"{time.monotonic_ns()}:{ativo}:{banca}"
         pares_compartilhados[pair_id] = {
             "membros": list(membros),
             "entrada_total_brl": total_brl,
             "entradas_por_banca": dict(entradas),
             "prejuizo_por_banca": dict(prejuizos),
-            "modo": "recuperacao_compartilhada" if BANCA_RECUPERACAO in membros else "bancas_sinal",
-            "filtro_por_banca": {banca: sinais_por_banca[banca]["filtro"] for banca in membros},
+            "modo": "recuperacao_apos_loss" if banca == BANCA_RECUPERACAO else "banca_principal",
+            "filtro_por_banca": {banca: candidato_escolhido["filtro"]},
             "resultados": {},
             "pre_stop_reiniciar": False,
         }
         entrada_base_atual_brl = entrada_principal_brl
         entrada_compartilhada_total_brl = total_brl
-        for banca in membros:
-            candidato = sinais_por_banca[banca]
-            stake_brl = entradas[banca]
-            dados = estado_frentes[banca]
-            dados.update(
-                ocupada=True,
-                ativo=ativo,
-                direcao=candidato["direcao"],
-                score=candidato["score"],
-                filtro=candidato["filtro"],
-                timeframe=timeframe,
-                expiracao=expiracao,
-                pair_id=pair_id,
-                entrada_compartilhada_total_brl=total_brl,
-                entrada_atual=converter_brl_para_conta(stake_brl, api),
-                gale_progression_level=GALES_INICIAIS,
-                gale_atual=GALES_INICIAIS,
-                gales_reativos=GALES_INICIAIS,
-                recuperacao_pendente=prejuizos.get(banca, 0.0),
-                em_recuperacao=(banca == BANCA_RECUPERACAO),
-            )
-            reservas[banca] = dict(candidato)
+
+        candidato = candidato_escolhido
+        dados = estado_frentes[banca]
+        dados.update(
+            ocupada=True,
+            ativo=ativo,
+            direcao=candidato["direcao"],
+            score=candidato["score"],
+            filtro=candidato["filtro"],
+            timeframe=timeframe,
+            expiracao=expiracao,
+            pair_id=pair_id,
+            entrada_compartilhada_total_brl=total_brl,
+            entrada_atual=stake_conta,
+            gale_progression_level=GALES_INICIAIS,
+            gale_atual=GALES_INICIAIS,
+            gales_reativos=GALES_INICIAIS,
+            recuperacao_pendente=prejuizos[banca],
+            em_recuperacao=(banca == BANCA_RECUPERACAO),
+        )
+        reservas[banca] = dict(candidato)
         ativos_em_uso.add(ativo)
     return reservas
-
 
 def disparar_sinais_bancas(ativo, candidatos, timeframe, expiracao):
     """Distribui sinais próprios de filtros distintos às bancas operacionais."""
@@ -2951,9 +2955,10 @@ def disparar_sinais_bancas(ativo, candidatos, timeframe, expiracao):
             liberar_banca(banca, ativo)
     filtros = ",".join(candidato.get("filtro", "N/A") for candidato in reservas.values())
     log.info(
-        "SINAIS DISTRIBUIDOS | filtros=%s | ativo=%s | bancas=%s | "
-        "entrada_total_brl=%.2f | gales=2 x2 | deficit_compartilhado=%.2f",
-        filtros, ativo, len(threads_iniciadas), entrada_compartilhada_total_brl,
+        "SINAL OPERADO | filtros=%s | ativo=%s | banca=%s | "
+        "entrada_brl=%.2f | gales=%s x%.1f | deficit_recuperacao=%.2f",
+        filtros, ativo, ",".join(threads_iniciadas) or "nenhuma",
+        entrada_compartilhada_total_brl, GALES_POR_CICLO, MULTIPLICADOR_GALE,
         saldo_negativo_sessao_brl_locked(),
     )
     return len(threads_iniciadas) == len(reservas)

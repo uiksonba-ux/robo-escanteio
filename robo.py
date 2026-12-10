@@ -19,7 +19,7 @@ from iq_option_client import IQOptionClient
 # VERSÃO
 # ============================================================
 
-VERSAO = "BASKARAIDO-IQ-PRACTICE-3BANK-TIERED-FILTER-SIGNALS-SHARED-RECOVERY-X2-NO-STOPWIN"
+VERSAO = "BASKARAIDO-IQ-PRACTICE-ONE-BANK-ONE-GALE-100-RECOVERY-X2-NO-STOPS"
 
 app = Flask(__name__)
 
@@ -178,23 +178,23 @@ TEMPO_BLOQUEIO = env_int(
 ENTRADA_MINIMA = 2.00
 
 MULTIPLICADOR_GALE = 2.0
-PERCENTUAL_ENTRADA_PRINCIPAL = 0.01
-MULTIPLICADORES_POR_GALES = {nivel: 2.0 for nivel in range(3)}
-MULTIPLICADORES_POR_BANCA = {"BANCA 1": 2.0, "BANCA 2": 2.0, "BANCA 3": 2.0, "BANCA RECUPERACAO": 2.0}
+PERCENTUAL_ENTRADA_PRINCIPAL = 0.0
+MULTIPLICADORES_POR_GALES = {nivel: 2.0 for nivel in range(2)}
+MULTIPLICADORES_POR_BANCA = {"BANCA 1": 2.0, "BANCA RECUPERACAO": 2.0}
 
 # Três bancas de sinais operam separadas; a recuperação compartilha o déficit total.
 RECUPERACAO_ATE_WIN = False
-GALES_INICIAIS = 2
-GALES_MINIMOS = 2
-GALES_POR_CICLO = 2
-MAX_GALES = 2
+GALES_INICIAIS = 1
+GALES_MINIMOS = 1
+GALES_POR_CICLO = 1
+MAX_GALES = 1
 
 RECUPERACAO_PERCENTUAL = 1.0
 PRE_STOP_LOSS_PERCENTUAL = Decimal("0")
 PORTFOLIO_EXPIRY_GRACE_SECONDS = 300
 
-QTD_BANCAS = 4
-QTD_BANCAS_SINAL = 3
+QTD_BANCAS = 2
+QTD_BANCAS_SINAL = 1
 ENTRADA_BASE_BRL = 2.00
 EXPOSICAO_MAXIMA_SINAL_BRL = ENTRADA_BASE_BRL * QTD_BANCAS_SINAL * sum(MULTIPLICADORES_POR_BANCA["BANCA 1"] ** nivel for nivel in range(MAX_GALES + 1))
 ENTRADA_COMPARTILHADA_INICIAL_BRL = 2.00
@@ -269,7 +269,7 @@ def converter_conta_para_brl(valor_conta, cliente=None):
 
 
 def calcular_entrada_principal_brl(saldo_conta=None, cliente=None):
-    """Usa 1% do saldo PRACTICE atual, respeitando entrada mínima de R$ 2."""
+    """Usa a entrada fixa de R$ 2 para a Banca 1."""
     cliente = cliente or api or _cliente_conectando
     if saldo_conta is None:
         saldo_conta = ultimo_saldo_demo
@@ -337,7 +337,7 @@ TIMEFRAMES = {
 # BANCAS
 # ============================================================
 
-BANCAS_SINAL = ["BANCA 1", "BANCA 2", "BANCA 3"]
+BANCAS_SINAL = ["BANCA 1"]
 BANCA_RECUPERACAO = "BANCA RECUPERACAO"
 BANCAS = BANCAS_SINAL + [BANCA_RECUPERACAO]
 BANCA_PRINCIPAL = BANCAS_SINAL[0]
@@ -697,14 +697,14 @@ def conectar():
             "🧪 Corretora: IQ Option | Conta: PRACTICE confirmada\n"
             f"💰 Saldo PRACTICE: {saldo:.2f} {moeda}\n"
             f"💵 Entrada principal: R$ {calcular_entrada_principal_brl(saldo, nova):.2f} ({entrada:.2f} {moeda})\n"
-            "🏦 Três bancas operacionais com sinais próprios + recuperação do prejuízo conjunto\n"
+            "🏦 Banca 1 + banca separada para recuperação do prejuízo da Banca 1\n"
             f"⏱ {' · '.join(f'M{tf}' for tf in sorted(TIMEFRAMES))} | Opções digitais CALL/PUT\n"
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
-            f"💰 Cada banca de sinal: 1% do saldo atual (mín. R$ 2); recuperação usa 100% do prejuízo conjunto (mín. R$ 2)\n"
+            f"💰 Banca 1: entrada fixa de R$ 2; recuperação: 100% do déficit líquido da Banca 1 (mín. R$ 2)\n"
             "🛡 Pré-stop loss desativado\n"
-            f"📈 Bancas de sinal: 1% do saldo atual (mín. R$ 2), 2 gales x2; recuperação do prejuízo conjunto, 2 gales x2.\n"
-            "🔁 Cada banca operacional recebe sinal próprio de filtro distinto.\n"
-            "📊 Déficit acumulado é a entrada da recuperação, com mínimo de R$ 2.\n"
+            f"📈 Banca 1 e recuperação: 1 gale x2 cada; stop-win e stop-loss desativados.\n"
+            "🔁 A recuperação é ativada quando a Banca 1 fica com resultado líquido negativo.\n"
+            "📊 A recuperação acompanha o próximo sinal e usa todo o déficit da Banca 1.\n"
             
             "🏁 Stop-win desativado\n"
             "⏳ Aguardar o vencimento do contrato para liquidar"
@@ -1859,7 +1859,7 @@ def registrar_loss(
 
 
 def atualizar_progressao_gale(banca, nivel, resultado):
-    """Mantém dois gales em ambas as bancas, independente do resultado."""
+    """Mantém um gale em cada banca, independente do resultado."""
     del nivel, resultado
     with estado_lock:
         dados = estado_frentes[banca]
@@ -1937,17 +1937,15 @@ def percentual_lucro_atual_locked():
 
 
 def quantidade_bancas_sinal_por_faixa_locked():
-    """Até 5%: 3; acima de 5% e abaixo de 10%: 2; 10% ou mais: 1."""
-    percentual = percentual_lucro_atual_locked()
-    if percentual >= 0.10:
-        return 1
-    if percentual > 0.05:
-        return 2
-    return 3
+    """A Banca 1 é a única banca operacional de sinal."""
+    return 1
 
 
 def saldo_negativo_sessao_brl_locked():
-    return max(0, -int(lucro_liquido_pareado_centavos)) / 100
+    """Déficit da Banca 1 após descontar o resultado líquido da recuperação."""
+    resultado_principal = em_centavos(estado_frentes[BANCA_PRINCIPAL]["resultado_liquido"])
+    resultado_recuperacao = em_centavos(estado_frentes[BANCA_RECUPERACAO]["resultado_liquido"])
+    return max(0, -(resultado_principal + resultado_recuperacao)) / 100
 
 
 def entrada_por_banca_brl_locked(banca):
@@ -2207,7 +2205,7 @@ def snapshot_gestao_global():
             "recuperacoes_em_curso": sorted(recuperacoes_em_curso),
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "Cada banca de sinal: 1% do saldo PRACTICE atual (mínimo R$ 2), dois gales x2. Recuperação: prejuízo líquido conjunto, entrada pelo déficit integral (mínimo R$ 2), dois gales x2.",
+            "regra_gales": "Banca 1: entrada fixa de R$ 2 e 1 gale x2. Banca de Recuperação: déficit líquido da Banca 1 (mínimo R$ 2) e 1 gale x2.",
             "gales_sem_limite": False,
             "max_gales_por_banca": 2,
             "multiplicador_gale": MULTIPLICADORES_POR_BANCA.get(BANCA_PRINCIPAL, MULTIPLICADOR_GALE),
@@ -2236,7 +2234,7 @@ def snapshot_gestao_global():
             "quantidade_bancas": QTD_BANCAS,
             "quantidade_bancas_sinal_ativas": qtd_sinal_ativas,
             "faixa_lucro_percentual_atual": round(percentual_lucro_atual_locked() * 100, 2),
-            "faixas_bancas": "Até 5% de variação sobre o saldo PRACTICE inicial: 3 bancas; acima de 5% e abaixo de 10%: 2; 10% ou mais: 1. As bancas reativam se o saldo cair para uma faixa inferior.",
+            "faixas_bancas": "Uma banca de sinal (Banca 1); a Banca de Recuperação é ativada quando o resultado líquido conjunto da Banca 1 e da recuperação fica negativo.",
             "bancas_sinal_ativas": bancas_sinal_ativas,
             "filtros_sinais": assertividade_filtros["filtros"],
             "filtro_lider": assertividade_filtros["filtro_lider"],
@@ -2250,8 +2248,8 @@ def snapshot_gestao_global():
             "envios_indeterminados": [dict(item) for item in envios_indeterminados.values()],
             "envios_indeterminados_count": len(envios_indeterminados),
             "ordens_pendentes": len(ordens_pendentes),
-            "ciclos": "Cada banca operacional usa seu próprio filtro/sinal; a recuperação usa o déficit líquido agregado das três bancas operacionais.",
-            "regra_recuperacao": "As bancas de sinal usam 1% do saldo PRACTICE atual (mínimo R$ 2). A recuperação só entra se o resultado conjunto estiver negativo; entrada = déficit integral (mínimo R$ 2), dois gales x2.",
+            "ciclos": "A Banca 1 opera um sinal; se houver déficit líquido, a Banca de Recuperação acompanha o próximo sinal para recuperar o déficit da Banca 1.",
+            "regra_recuperacao": "A Banca de Recuperação opera o déficit líquido da Banca 1, independentemente do saldo PRACTICE total. Entrada = déficit integral (mínimo R$ 2), com 1 gale x2; sem stop-win ou stop-loss.",
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
         }
@@ -2668,7 +2666,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao, filtro=Non
         gales = int(contexto.get("gales", GALES_INICIAIS))
         log.info(
             "GESTAO | banca=%s | operação=%s | entrada_base=R$ %.2f | gales_na_sequencia=%s | "
-            "multiplicador=x%.1f | dois gales fixos; recuperação conforme banca | conta=PRACTICE",
+            "multiplicador=x%.1f | um gale fixo; recuperação conforme banca | conta=PRACTICE",
             banca, contexto["numero"], float(contexto["entrada_brl"]),
             gales, float(contexto.get("multiplicador", multiplicador_por_banca(banca))),
         )
@@ -2759,7 +2757,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao, filtro=Non
                 f"🏦 {banca} | {ativo}\n"
                 f"⏱ M{timeframe_analise} / Digital M{expiracao}\n"
                 f"💵 Resultado líquido da sequência: R$ {liquido:.2f}\n"
-                f"🔢 Próxima entrada: R$ {obter_entrada_base_brl(banca=banca):.2f} | 2 gales x{multiplicador_por_banca(banca):.0f}\n"
+                f"🔢 Próxima entrada: R$ {obter_entrada_base_brl(banca=banca):.2f} | 1 gale x{multiplicador_por_banca(banca):.0f}\n"
                 f"📊 Total: {stats['wins']} WIN / {stats['losses']} LOSS\n"
                 f"💰 Saldo IQ Option PRACTICE: {texto_saldo()}"
             )
@@ -3616,11 +3614,11 @@ log.info(
     EXECUTAR_ORDENS
 )
 
-log.info("ENTRADA POR BANCA DE SINAL = 1%% do saldo (mín. R$ %.2f) | gales iniciais=%s | multiplicador=x%.1f", ENTRADA_MINIMA, GALES_INICIAIS, MULTIPLICADOR_GALE)
+log.info("ENTRADA BANCA 1 = R$ %.2f | gales iniciais=%s | multiplicador=x%.1f", ENTRADA_BASE_BRL, GALES_INICIAIS, MULTIPLICADOR_GALE)
 
 log.info(
-    "GERENCIAMENTO | 3/2/1 bancas conforme saldo atual versus saldo inicial; cada sinal 1%% do saldo (mín. R$ %.2f), 2 gales x2; recuperação do déficit conjunto (mín. R$ %.2f), 2 gales x2; stop-win desativado | TIMEFRAMES: %s",
-    ENTRADA_MINIMA, ENTRADA_MINIMA_RECUPERACAO_BRL,
+    "GERENCIAMENTO | uma banca principal de R$ 2, 1 gale x2; banca de recuperação com 100%% do déficit líquido da Banca 1 e 1 gale x2; sem stop-win/stop-loss | TIMEFRAMES: %s",
+    
     " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))
 )
 
@@ -3630,7 +3628,7 @@ log.info(
 )
 
 log.info(
-    "DISTRIBUICAO = cada banca operacional recebe um sinal próprio de um filtro distinto; recuperação compartilhada do prejuízo líquido conjunto; stop-win desativado",
+    "DISTRIBUICAO = Banca 1 opera o sinal selecionado; Banca de Recuperacao cobre o deficit liquido da Banca 1; sem stop-win ou stop-loss",
 )
 
 log.info(

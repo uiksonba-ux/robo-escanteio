@@ -203,6 +203,12 @@ entrada_compartilhada_total_brl = ENTRADA_COMPARTILHADA_INICIAL_BRL
 entrada_base_atual_brl = ENTRADA_BASE_BRL
 entrada_compartilhada_inicializada = False
 divida_recuperacao_compartilhada_centavos = 0
+perdas_brutas_banca1_centavos = int(round(env_float(
+    "BOOTSTRAP_PERDAS_BRUTAS_BANCA1_BRL", 0.0, 0.0
+) * 100))
+resultado_liquido_recuperacao_centavos = int(round(env_float(
+    "BOOTSTRAP_RESULTADO_RECUPERACAO_BRL", 0.0, 0.0
+) * 100))
 modo_recuperacao_compartilhada = False
 lucro_liquido_pareado_centavos = 0
 pares_compartilhados = {}
@@ -1942,10 +1948,8 @@ def quantidade_bancas_sinal_por_faixa_locked():
 
 
 def saldo_negativo_sessao_brl_locked():
-    """Déficit da Banca 1 após descontar o resultado líquido da recuperação."""
-    resultado_principal = em_centavos(estado_frentes[BANCA_PRINCIPAL]["resultado_liquido"])
-    resultado_recuperacao = em_centavos(estado_frentes[BANCA_RECUPERACAO]["resultado_liquido"])
-    return max(0, -(resultado_principal + resultado_recuperacao)) / 100
+    """Loss bruto acumulado da Banca 1, abatido apenas pelo lucro líquido da recuperação."""
+    return max(0, perdas_brutas_banca1_centavos - resultado_liquido_recuperacao_centavos) / 100
 
 
 def entrada_por_banca_brl_locked(banca):
@@ -2197,6 +2201,8 @@ def snapshot_gestao_global():
             "resultado_liquido_global": resultado_global_centavos / 100,
             "prejuizo_global": deficit_brl,
             "prejuizo_neto_por_banca": {b: estado_frentes[b]["prejuizo_acumulado"] for b in BANCAS},
+            "perdas_brutas_banca1_brl": perdas_brutas_banca1_centavos / 100,
+            "resultado_liquido_recuperacao_brl": resultado_liquido_recuperacao_centavos / 100,
             "recuperacao_pendente_global": deficit_brl,
             "divida_recuperacao_compartilhada_brl": deficit_brl,
             "modo_recuperacao_compartilhada": deficit_brl > 0,
@@ -2205,7 +2211,7 @@ def snapshot_gestao_global():
             "recuperacoes_em_curso": sorted(recuperacoes_em_curso),
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "Banca 1: entrada fixa de R$ 2 e 1 gale x2. Banca de Recuperação: déficit líquido da Banca 1 (mínimo R$ 2) e 1 gale x2.",
+            "regra_gales": "Banca 1: entrada fixa de R$ 2 e 1 gale x2. Recuperação: losses brutos acumulados da Banca 1, sem descontar wins da Banca 1; lucros líquidos da recuperação reduzem a dívida. Um gale x2.",
             "gales_sem_limite": False,
             "max_gales_por_banca": MAX_GALES,
             "multiplicador_gale": MULTIPLICADORES_POR_BANCA.get(BANCA_PRINCIPAL, MULTIPLICADOR_GALE),
@@ -2234,7 +2240,7 @@ def snapshot_gestao_global():
             "quantidade_bancas": QTD_BANCAS,
             "quantidade_bancas_sinal_ativas": qtd_sinal_ativas,
             "faixa_lucro_percentual_atual": round(percentual_lucro_atual_locked() * 100, 2),
-            "faixas_bancas": "Uma banca de sinal (Banca 1); a Banca de Recuperação é ativada quando o resultado líquido conjunto da Banca 1 e da recuperação fica negativo.",
+            "faixas_bancas": "Uma banca de sinal (Banca 1); a recuperação é ativada quando houver loss bruto pendente da Banca 1, sem descontar wins dessa banca.",
             "bancas_sinal_ativas": bancas_sinal_ativas,
             "filtros_sinais": assertividade_filtros["filtros"],
             "filtro_lider": assertividade_filtros["filtro_lider"],
@@ -2248,8 +2254,8 @@ def snapshot_gestao_global():
             "envios_indeterminados": [dict(item) for item in envios_indeterminados.values()],
             "envios_indeterminados_count": len(envios_indeterminados),
             "ordens_pendentes": len(ordens_pendentes),
-            "ciclos": "A Banca 1 opera um sinal; se houver déficit líquido, a Banca de Recuperação acompanha o próximo sinal para recuperar o déficit da Banca 1.",
-            "regra_recuperacao": "A Banca de Recuperação opera o déficit líquido da Banca 1, independentemente do saldo PRACTICE total. Entrada = déficit integral (mínimo R$ 2), com 1 gale x2; sem stop-win ou stop-loss.",
+            "ciclos": "A Banca de Recuperação acompanha o próximo sinal enquanto houver loss bruto pendente da Banca 1.",
+            "regra_recuperacao": "A entrada de recuperação é o total dos losses brutos da Banca 1 ainda não cobertos pelo lucro líquido da própria recuperação, independente do saldo PRACTICE e sem descontar wins da Banca 1. Mínimo R$ 2, 1 gale x2; sem stop-win/stop-loss.",
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
         }
@@ -2544,6 +2550,8 @@ def registrar_resultado_entrada_compartilhada(pair_id, banca, resultado_centavos
 def finalizar_operacao_global(banca):
     """Fecha a operação e atualiza o P&L individual e global."""
     global resultado_global_centavos, vitorias_progressao, perdas_progressao
+    global perdas_brutas_banca1_centavos, resultado_liquido_recuperacao_centavos
+    global divida_recuperacao_compartilhada_centavos
     with estado_lock:
         contexto = operacoes_ativas.get(banca)
         if contexto is None or estado_frentes[banca]["envio_indeterminado"] or any(o["banca"] == banca for o in ordens_pendentes.values()):
@@ -2553,6 +2561,13 @@ def finalizar_operacao_global(banca):
             operacoes_concluidas.add(contexto["primeira_ordem"])
             dados = estado_frentes[banca]
             resultado_operacao = contexto["resultado_centavos"]
+            if banca == BANCA_RECUPERACAO:
+                try:
+                    resultado_liquido_recuperacao_centavos += em_centavos(
+                        converter_conta_para_brl(resultado_operacao / 100.0, api)
+                    )
+                except Exception as erro:
+                    log.error("RESULTADO RECUPERACAO SEM CONVERSAO | tipo=%s", type(erro).__name__)
             if resultado_operacao > 0:
                 registrar_win(banca, int(contexto.get("ultimo_nivel", 0)))
                 vitorias_progressao += 1
@@ -2561,9 +2576,19 @@ def finalizar_operacao_global(banca):
                 registrar_loss(banca)
                 perdas_progressao += 1
                 atualizar_progressao_gale(banca, 0, "loss")
+                if banca == BANCA_PRINCIPAL:
+                    try:
+                        perdas_brutas_banca1_centavos += em_centavos(
+                            converter_conta_para_brl(abs(resultado_operacao) / 100.0, api)
+                        )
+                    except Exception as erro:
+                        log.error("LOSS BRUTO BANCA 1 SEM CONVERSAO | tipo=%s", type(erro).__name__)
             local = em_centavos(dados["resultado_liquido"]) + resultado_operacao
             dados["resultado_liquido"] = local / 100
             dados["prejuizo_acumulado"] = max(0, -local) / 100
+            divida_recuperacao_compartilhada_centavos = em_centavos(
+                saldo_negativo_sessao_brl_locked()
+            )
             compartilhada_por_banca = recuperacao_compartilhada_por_banca_locked()
             dados["recuperacao_pendente"] = compartilhada_por_banca[banca]
             dados["em_recuperacao"] = banca == BANCA_RECUPERACAO and divida_recuperacao_compartilhada_centavos > 0

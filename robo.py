@@ -203,8 +203,12 @@ entrada_compartilhada_total_brl = ENTRADA_COMPARTILHADA_INICIAL_BRL
 entrada_base_atual_brl = ENTRADA_BASE_BRL
 entrada_compartilhada_inicializada = False
 divida_recuperacao_compartilhada_centavos = 0
-perdas_brutas_banca1_centavos = 0
-resultado_liquido_recuperacao_centavos = 0
+perdas_brutas_banca1_centavos = int(round(env_float(
+    "BOOTSTRAP_PERDAS_BRUTAS_BANCA1_BRL", 0.0, 0.0
+) * 100))
+resultado_liquido_recuperacao_centavos = int(round(env_float(
+    "BOOTSTRAP_RESULTADO_RECUPERACAO_BRL", 0.0, 0.0
+) * 100))
 modo_recuperacao_compartilhada = False
 lucro_liquido_pareado_centavos = 0
 pares_compartilhados = {}

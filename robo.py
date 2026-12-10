@@ -209,7 +209,13 @@ perdas_brutas_banca1_centavos = int(round(env_float(
 resultado_liquido_recuperacao_centavos = int(round(env_float(
     "BOOTSTRAP_RESULTADO_RECUPERACAO_BRL", 0.0, 0.0
 ) * 100))
-ultimo_sinal_perdedor_banca1 = None  # (ativo, direção), para exigir um próximo sinal distinto
+_bootstrap_ultimo_loss_ativo = os.getenv("BOOTSTRAP_ULTIMO_LOSS_ATIVO", "").strip().upper()
+_bootstrap_ultimo_loss_direcao = os.getenv("BOOTSTRAP_ULTIMO_LOSS_DIRECAO", "").strip().lower()
+ultimo_sinal_perdedor_banca1 = (
+    (_bootstrap_ultimo_loss_ativo, _bootstrap_ultimo_loss_direcao)
+    if _bootstrap_ultimo_loss_ativo and _bootstrap_ultimo_loss_direcao in {"call", "put"}
+    else None
+)  # (ativo, direção), para exigir um próximo sinal distinto
 modo_recuperacao_compartilhada = False
 lucro_liquido_pareado_centavos = 0
 pares_compartilhados = {}

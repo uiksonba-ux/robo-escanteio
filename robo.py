@@ -178,7 +178,7 @@ TEMPO_BLOQUEIO = env_int(
 ENTRADA_MINIMA = 2.00
 
 MULTIPLICADOR_GALE = 2.0
-PERCENTUAL_ENTRADA_PRINCIPAL = 0.0
+PERCENTUAL_ENTRADA_PRINCIPAL = 0.01
 MULTIPLICADORES_POR_GALES = {nivel: 2.0 for nivel in range(2)}
 MULTIPLICADORES_POR_BANCA = {"BANCA 1": 2.0, "BANCA RECUPERACAO": 2.0}
 
@@ -190,8 +190,8 @@ GALES_POR_CICLO = 1
 MAX_GALES = 1
 
 RECUPERACAO_PERCENTUAL = 1.0
-PRE_STOP_LOSS_BRL = Decimal("200.00")
-PRE_STOP_LOSS_PERCENTUAL = Decimal("0")  # compatibilidade com clientes antigos
+PRE_STOP_LOSS_BRL = Decimal("0.00")  # compatibilidade com configuracao antiga fixa
+PRE_STOP_LOSS_PERCENTUAL = Decimal("0.50")
 PORTFOLIO_EXPIRY_GRACE_SECONDS = 300
 
 QTD_BANCAS = 2
@@ -199,7 +199,7 @@ QTD_BANCAS_SINAL = 1
 ENTRADA_BASE_BRL = 2.00
 EXPOSICAO_MAXIMA_SINAL_BRL = ENTRADA_BASE_BRL * QTD_BANCAS_SINAL * sum(MULTIPLICADORES_POR_BANCA["BANCA 1"] ** nivel for nivel in range(MAX_GALES + 1))
 ENTRADA_COMPARTILHADA_INICIAL_BRL = 2.00
-ENTRADA_PERCENTUAL = 0.0
+ENTRADA_PERCENTUAL = 0.01
 entrada_compartilhada_total_brl = ENTRADA_COMPARTILHADA_INICIAL_BRL
 entrada_base_atual_brl = ENTRADA_BASE_BRL
 entrada_compartilhada_inicializada = False
@@ -285,7 +285,7 @@ def converter_conta_para_brl(valor_conta, cliente=None):
 
 
 def calcular_entrada_principal_brl(saldo_conta=None, cliente=None):
-    """Usa a entrada fixa de R$ 2 para a Banca 1."""
+    """Usa 1% do saldo atual, com entrada mínima de R$ 2, na Banca 1."""
     cliente = cliente or api or _cliente_conectando
     if saldo_conta is None:
         saldo_conta = ultimo_saldo_demo
@@ -716,8 +716,8 @@ def conectar():
             "🏦 Banca 1 + banca separada para recuperação do prejuízo da Banca 1\n"
             f"⏱ {' · '.join(f'M{tf}' for tf in sorted(TIMEFRAMES))} | Opções digitais CALL/PUT\n"
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
-            f"💰 Banca 1: entrada fixa de R$ 2; recuperação: 100% do déficit líquido da Banca 1 (mín. R$ 2)\n"
-            f"🛡 Pré-stop loss fixo: R$ {obter_limite_pre_stop_loss_brl():.2f}; reinicia as bancas ao atingir\n"
+            f"💰 Banca 1: entrada de 1% do saldo atual (mín. R$ 2); recuperação: 100% do déficit líquido da Banca 1 (mín. R$ 2)\n"
+            f"🛡 Pré-stop loss: 50% do saldo atual; limite agora R$ {obter_limite_pre_stop_loss_brl(saldo):.2f}; reinicia as bancas ao atingir\n"
             f"📈 Banca 1 e recuperação: 1 gale x2 cada; stop-win e stop-loss desativados.\n"
             "🔁 A recuperação é ativada quando a Banca 1 fica com resultado líquido negativo.\n"
             "📊 A recuperação acompanha o próximo sinal e usa todo o déficit da Banca 1.\n"
@@ -2065,21 +2065,32 @@ def calcular_entrada_recuperacao(perda_anterior, payout_liquido, saldo=None, luc
 
 
 def obter_limite_pre_stop_loss_conta(saldo=None):
-    """Converte o pré-stop fixo em reais para a moeda da conta PRACTICE."""
+    """Calcula 50% do saldo atual da conta, na moeda da conta PRACTICE."""
     try:
-        return float(converter_brl_para_conta(float(PRE_STOP_LOSS_BRL), api))
+        referencia = saldo if saldo is not None else ultimo_saldo_demo
+        valor = Decimal(str(referencia))
+        if not valor.is_finite() or valor <= 0:
+            return 0.0
+        return float((valor * PRE_STOP_LOSS_PERCENTUAL).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        ))
     except Exception as erro:
-        log.warning("PRE-STOP SEM CONVERSAO | tipo=%s", type(erro).__name__)
+        log.warning("PRE-STOP SEM SALDO DE REFERENCIA | tipo=%s", type(erro).__name__)
         return 0.0
 
 
 def obter_limite_pre_stop_loss_brl(saldo=None):
-    """Retorna o limite fixo em reais para exibição."""
-    return float(PRE_STOP_LOSS_BRL)
+    """Converte o limite de 50% do saldo atual para reais para exibição."""
+    try:
+        limite_conta = obter_limite_pre_stop_loss_conta(saldo)
+        return float(converter_conta_para_brl(limite_conta, api))
+    except Exception as erro:
+        log.warning("PRE-STOP SEM CONVERSAO BRL | tipo=%s", type(erro).__name__)
+        return 0.0
 
 
 def pre_stop_loss_atingido(perda_confirmada, proxima_entrada=0.0, saldo=None):
-    """Bloqueia ao alcançar o limite fixo de R$ 200 na moeda da conta."""
+    """Bloqueia ao alcançar 50% do saldo atual da conta."""
     limite_centavos = em_centavos(obter_limite_pre_stop_loss_conta(saldo))
     if limite_centavos <= 0:
         return False
@@ -2231,7 +2242,7 @@ def snapshot_gestao_global():
             "recuperacoes_em_curso": sorted(recuperacoes_em_curso),
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "Banca 1: entrada fixa de R$ 2 e 1 gale x2. Recuperação: losses ainda pendentes da Banca 1 (mínimo R$ 2); resultado líquido da recuperação abate somente a dívida atual. Um gale x2.",
+            "regra_gales": "Banca 1: entrada de 1% do saldo atual (mínimo R$ 2) e 1 gale x2. Recuperação: losses ainda pendentes da Banca 1 (mínimo R$ 2); resultado líquido da recuperação abate somente a dívida atual. Um gale x2.",
             "gales_sem_limite": False,
             "max_gales_por_banca": MAX_GALES,
             "multiplicador_gale": MULTIPLICADORES_POR_BANCA.get(BANCA_PRINCIPAL, MULTIPLICADOR_GALE),
@@ -2267,9 +2278,9 @@ def snapshot_gestao_global():
             "assertividade_filtro_lider": assertividade_filtros["assertividade_lider"],
             "filtros_minimo_amostras": FILTROS_MIN_AMOSTRAS,
             "pre_stop_loss_conta": obter_limite_pre_stop_loss_conta(),
-            "pre_stop_loss_percentual": 0.0,
-            "pre_stop_loss_tipo": "fixo_brl",
-            "regra_pre_stop_loss": "Ativo: limite fixo de R$ 200; ao atingir, reinicia as duas bancas e zera a pendência de recuperação.",
+            "pre_stop_loss_percentual": 50.0,
+            "pre_stop_loss_tipo": "percentual_saldo_atual",
+            "regra_pre_stop_loss": "Ativo: limite de 50% do saldo atual; recalculado conforme o saldo muda. Ao atingir, reinicia as duas bancas e zera a pendência de recuperação.",
             "multiplicadores_por_gales": {str(n): MULTIPLICADOR_GALE for n in range(GALES_INICIAIS + 1)},
             "envio_indeterminado": dict(next(iter(envios_indeterminados.values())) if envios_indeterminados else {}) or None,
             "envios_indeterminados": [dict(item) for item in envios_indeterminados.values()],
@@ -3678,10 +3689,10 @@ log.info(
     EXECUTAR_ORDENS
 )
 
-log.info("ENTRADA BANCA 1 = R$ %.2f | gales iniciais=%s | multiplicador=x%.1f", ENTRADA_BASE_BRL, GALES_INICIAIS, MULTIPLICADOR_GALE)
+log.info("ENTRADA BANCA 1 = 1%% do saldo atual | mínimo R$ %.2f | gales iniciais=%s | multiplicador=x%.1f", ENTRADA_MINIMA, GALES_INICIAIS, MULTIPLICADOR_GALE)
 
 log.info(
-    "GERENCIAMENTO | banca principal R$ 2 + 1 gale x2; recuperação integral dos losses pendentes em sinal diferente; pré-stop fixo R$ 200 reinicia as duas bancas e zera pendência; sem stop-win/stop-loss | TIMEFRAMES: %s",
+    "GERENCIAMENTO | banca principal 1%% do saldo atual (mín. R$ 2) + 1 gale x2; recuperação integral dos losses pendentes em sinal diferente; pré-stop 50%% do saldo atual reinicia as duas bancas e zera pendência; sem stop-win/stop-loss | TIMEFRAMES: %s",
     " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))
 )
 

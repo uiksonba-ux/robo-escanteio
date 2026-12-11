@@ -19,7 +19,7 @@ from iq_option_client import IQOptionClient
 # VERSÃO
 # ============================================================
 
-VERSAO = "BASKARAIDO-IQ-PRACTICE-ONE-BANK-ONE-GALE-100-RECOVERY-X2-NO-STOPS"
+VERSAO = "BASKARAIDO-IQ-PRACTICE-ONE-BANK-PROGRESSIVE-GALES-100-RECOVERY-X2-PRESTOP25"
 
 app = Flask(__name__)
 
@@ -185,9 +185,9 @@ MULTIPLICADORES_POR_BANCA = {"BANCA 1": 2.0, "BANCA RECUPERACAO": 2.0}
 # Uma banca principal opera sinais; a banca de recuperação quita losses pendentes da Banca 1.
 RECUPERACAO_ATE_WIN = False
 GALES_INICIAIS = 1
-GALES_MINIMOS = 1
+GALES_MINIMOS = 0
 GALES_POR_CICLO = 1
-MAX_GALES = 1
+MAX_GALES = None
 
 RECUPERACAO_PERCENTUAL = 1.0
 PRE_STOP_LOSS_BRL = Decimal("0.00")  # compatibilidade com configuracao antiga fixa
@@ -197,7 +197,7 @@ PORTFOLIO_EXPIRY_GRACE_SECONDS = 300
 QTD_BANCAS = 2
 QTD_BANCAS_SINAL = 1
 ENTRADA_BASE_BRL = 2.00
-EXPOSICAO_MAXIMA_SINAL_BRL = ENTRADA_BASE_BRL * QTD_BANCAS_SINAL * sum(MULTIPLICADORES_POR_BANCA["BANCA 1"] ** nivel for nivel in range(MAX_GALES + 1))
+EXPOSICAO_MAXIMA_SINAL_BRL = ENTRADA_BASE_BRL * QTD_BANCAS_SINAL * sum(MULTIPLICADORES_POR_BANCA["BANCA 1"] ** nivel for nivel in range(GALES_INICIAIS + 1))
 ENTRADA_COMPARTILHADA_INICIAL_BRL = 2.00
 ENTRADA_PERCENTUAL = 0.01
 entrada_compartilhada_total_brl = ENTRADA_COMPARTILHADA_INICIAL_BRL
@@ -1875,17 +1875,34 @@ def registrar_loss(
 
 
 def atualizar_progressao_gale(banca, nivel, resultado):
-    """Mantém um gale em cada banca, independente do resultado."""
-    del nivel, resultado
+    """Atualiza a progressão uma vez pelo resultado líquido de cada sequência."""
+    del nivel
     with estado_lock:
         dados = estado_frentes[banca]
-        dados["gale_progression_level"] = GALES_INICIAIS
-        dados["gale_atual"] = GALES_INICIAIS
-        dados["gales_reativos"] = GALES_INICIAIS
+        atual = max(GALES_MINIMOS, int(dados.get("gale_progression_level", GALES_INICIAIS)))
+        if banca == BANCA_PRINCIPAL:
+            if resultado == "loss":
+                atual += 2
+            elif resultado == "win":
+                atual = max(GALES_MINIMOS, atual - 1)
+        else:
+            # A banca de recuperação mantém sempre seu gale fixo.
+            atual = GALES_INICIAIS
+        dados["gale_progression_level"] = atual
+        dados["gale_atual"] = atual
+        dados["gales_reativos"] = atual
         dados["entrada_atual"] = converter_brl_para_conta(
             entrada_por_banca_brl_locked(banca) or ENTRADA_BASE_BRL, api
         )
-    return GALES_INICIAIS
+    return atual
+
+
+def gales_configurados_banca_locked(banca):
+    """Retorna os gales previstos para a próxima sequência desta banca."""
+    if banca == BANCA_RECUPERACAO:
+        return GALES_INICIAIS
+    dados = estado_frentes[banca]
+    return max(GALES_MINIMOS, int(dados.get("gale_progression_level", GALES_INICIAIS)))
 
 def multiplicador_por_banca(banca):
     return float(MULTIPLICADORES_POR_BANCA.get(banca, MULTIPLICADOR_GALE))
@@ -2198,14 +2215,17 @@ def snapshot_gestao_global():
         entrada_recuperacao = max(ENTRADA_MINIMA_RECUPERACAO_BRL, deficit_brl) if deficit_brl > 0 else 0.0
         qtd_sinal_ativas = quantidade_bancas_sinal_por_faixa_locked()
         bancas_sinal_ativas = BANCAS_SINAL[:qtd_sinal_ativas]
+        gales_por_banca = {banca: gales_configurados_banca_locked(banca) for banca in BANCAS}
+        gales_principal = gales_por_banca.get(BANCA_PRINCIPAL, GALES_INICIAIS)
+        gales_recuperacao = gales_por_banca.get(BANCA_RECUPERACAO, GALES_INICIAIS)
         entradas_brl = {banca: entrada_principal_brl for banca in BANCAS_SINAL}
         entradas_brl[BANCA_RECUPERACAO] = entrada_recuperacao
         membros_ativos = list(bancas_sinal_ativas) + ([BANCA_RECUPERACAO] if deficit_brl > 0 else [])
         entrada_total = sum(entradas_brl[banca] for banca in membros_ativos)
         multiplicador_principal = MULTIPLICADORES_POR_BANCA.get(BANCA_PRINCIPAL, MULTIPLICADOR_GALE)
-        exposicao_maxima = len(bancas_sinal_ativas) * entrada_principal_brl * sum(multiplicador_principal ** n for n in range(MAX_GALES + 1))
+        exposicao_maxima = len(bancas_sinal_ativas) * entrada_principal_brl * sum(multiplicador_principal ** n for n in range(gales_principal + 1))
         if deficit_brl > 0:
-            exposicao_maxima += entrada_recuperacao * sum(2.0 ** n for n in range(MAX_GALES + 1))
+            exposicao_maxima += entrada_recuperacao * sum(2.0 ** n for n in range(gales_recuperacao + 1))
         return {
             "entrada_base": obter_entrada_base(banca=BANCA_PRINCIPAL),
             "entrada_total_compartilhada_brl": entrada_total,
@@ -2242,9 +2262,9 @@ def snapshot_gestao_global():
             "recuperacoes_em_curso": sorted(recuperacoes_em_curso),
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "Banca 1: entrada de 1% do saldo atual (mínimo R$ 2) e 1 gale x2. Recuperação: losses ainda pendentes da Banca 1 (mínimo R$ 2); resultado líquido da recuperação abate somente a dívida atual. Um gale x2.",
-            "gales_sem_limite": False,
-            "max_gales_por_banca": MAX_GALES,
+            "regra_gales": "Banca 1: começa com 1 gale x2; cada sequência com loss líquido soma 2 gales, cada sequência com win líquido retira 1 até 0. O pré-stop de 25% do saldo atual limita as entradas. Recuperação: entrada para quitar o loss pendente, com 1 gale x2 fixo.",
+            "gales_sem_limite": True,
+            "max_gales_por_banca": {BANCA_PRINCIPAL: None, BANCA_RECUPERACAO: GALES_INICIAIS},
             "multiplicador_gale": MULTIPLICADORES_POR_BANCA.get(BANCA_PRINCIPAL, MULTIPLICADOR_GALE),
             "multiplicadores_por_banca": MULTIPLICADORES_POR_BANCA,
             "direcao_por_banca": {b: ("sinal próprio do filtro selecionado" if b in BANCAS_SINAL else "sinal do filtro líder; gales mantêm direção") for b in BANCAS},
@@ -2257,16 +2277,16 @@ def snapshot_gestao_global():
             "losses_ciclo_assertividade": placar_global_janela_real()[1],
             "sinais_encerrados_no_ciclo_assertividade": sinais_fechados_janela_global,
             "limite_reset_assertividade_global": 100,
-            "gales_proximos": GALES_INICIAIS,
+            "gales_proximos": gales_principal,
             "assertividade_por_banca": {b: taxa_banca_real(b) for b in BANCAS},
-            "gales_por_banca": {b: GALES_INICIAIS for b in BANCAS},
-            "gale_atual_por_banca": {b: GALES_INICIAIS for b in BANCAS},
+            "gales_por_banca": gales_por_banca,
+            "gale_atual_por_banca": gales_por_banca,
             "prejuizo_por_banca": recuperacao_compartilhada_por_banca_locked(),
-            "sequencia_gales": list(range(GALES_INICIAIS + 1)),
-            "entradas_por_gale": {n: round(entrada_principal_brl * multiplicador_principal ** n, 2) for n in range(GALES_INICIAIS + 1)},
+            "sequencia_gales": list(range(gales_principal + 1)),
+            "entradas_por_gale": {n: round(entrada_principal_brl * multiplicador_principal ** n, 2) for n in range(gales_principal + 1)},
             "entradas_por_gale_por_banca": {
-                **{banca: {n: round(entrada_principal_brl * multiplicador_principal ** n, 2) for n in range(GALES_INICIAIS + 1)} for banca in BANCAS_SINAL},
-                BANCA_RECUPERACAO: {n: round(entrada_recuperacao * 2.0 ** n, 2) for n in range(GALES_INICIAIS + 1)},
+                **{banca: {n: round(entrada_principal_brl * multiplicador_principal ** n, 2) for n in range(gales_principal + 1)} for banca in BANCAS_SINAL},
+                BANCA_RECUPERACAO: {n: round(entrada_recuperacao * 2.0 ** n, 2) for n in range(gales_recuperacao + 1)},
             },
             "quantidade_bancas": QTD_BANCAS,
             "quantidade_bancas_sinal_ativas": qtd_sinal_ativas,
@@ -2281,7 +2301,7 @@ def snapshot_gestao_global():
             "pre_stop_loss_percentual": 25.0,
             "pre_stop_loss_tipo": "percentual_saldo_atual",
             "regra_pre_stop_loss": "Ativo: limite de 25% do saldo atual; recalculado conforme o saldo muda. Ao atingir, reinicia as duas bancas e zera a pendência de recuperação.",
-            "multiplicadores_por_gales": {str(n): MULTIPLICADOR_GALE for n in range(GALES_INICIAIS + 1)},
+            "multiplicadores_por_gales": {str(n): MULTIPLICADOR_GALE for n in range(gales_principal + 1)},
             "envio_indeterminado": dict(next(iter(envios_indeterminados.values())) if envios_indeterminados else {}) or None,
             "envios_indeterminados": [dict(item) for item in envios_indeterminados.values()],
             "envios_indeterminados_count": len(envios_indeterminados),
@@ -2317,8 +2337,9 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
             if (nivel == 0 and contexto is not None) or (nivel > 0 and contexto is None):
                 log.warning("SINAL BLOQUEADO | banca=%s | ativo=%s | motivo=operacao_incompativel", banca, ativo)
                 return False, "operacao_incompativel", contexto
-            if nivel < 0 or (MAX_GALES is not None and nivel > MAX_GALES):
-                log.warning("SINAL BLOQUEADO | banca=%s | ativo=%s | motivo=max_gales | nivel=%s | max=%s", banca, ativo, nivel, MAX_GALES)
+            max_gales_banca = gales_configurados_banca_locked(banca)
+            if nivel < 0 or nivel > max_gales_banca:
+                log.warning("SINAL BLOQUEADO | banca=%s | ativo=%s | motivo=max_gales | nivel=%s | max=%s", banca, ativo, nivel, max_gales_banca)
                 return False, "max_gales_alcancado", contexto
             if nivel > 0 and nivel != contexto["ultimo_nivel_local"] + 1:
                 log.warning("SINAL BLOQUEADO | banca=%s | ativo=%s | motivo=nivel_invalido | nivel=%s", banca, ativo, nivel)
@@ -2738,7 +2759,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao, filtro=Non
         gales = int(contexto.get("gales", GALES_INICIAIS))
         log.info(
             "GESTAO | banca=%s | operação=%s | entrada_base=R$ %.2f | gales_na_sequencia=%s | "
-            "multiplicador=x%.1f | um gale fixo; recuperação conforme banca | conta=PRACTICE",
+            "multiplicador=x%.1f | progressão de gales da banca | conta=PRACTICE",
             banca, contexto["numero"], float(contexto["entrada_brl"]),
             gales, float(contexto.get("multiplicador", multiplicador_por_banca(banca))),
         )
@@ -2773,7 +2794,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao, filtro=Non
             f"🔄 Até {gales} gales x{contexto.get('multiplicador', multiplicador_por_banca(banca)):.0f} nesta sequência\n"
             "🔁 Os gales mantêm a direção do sinal real.\n"
             f"📊 Recuperação alocada: R$ {contexto.get('prejuizo_alocado', 0.0):.2f}.\n"
-            "🛡 Pré-stop loss desativado; a ordem só é enviada se couber no saldo PRACTICE.\n"
+            "🛡 Pré-stop loss de 25% do saldo atual; reinicia o ciclo ao atingir.\n"
             "⏳ Aguardar o vencimento do contrato. IQ Option PRACTICE"
         )
 
@@ -2829,7 +2850,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao, filtro=Non
                 f"🏦 {banca} | {ativo}\n"
                 f"⏱ M{timeframe_analise} / Digital M{expiracao}\n"
                 f"💵 Resultado líquido da sequência: R$ {liquido:.2f}\n"
-                f"🔢 Próxima entrada: R$ {obter_entrada_base_brl(banca=banca):.2f} | 1 gale x{multiplicador_por_banca(banca):.0f}\n"
+                f"🔢 Próxima entrada: R$ {obter_entrada_base_brl(banca=banca):.2f} | {gales_configurados_banca_locked(banca)} gale(s) x{multiplicador_por_banca(banca):.0f}\n"
                 f"📊 Total: {stats['wins']} WIN / {stats['losses']} LOSS\n"
                 f"💰 Saldo IQ Option PRACTICE: {texto_saldo()}"
             )
@@ -3689,7 +3710,7 @@ log.info(
     EXECUTAR_ORDENS
 )
 
-log.info("ENTRADA BANCA 1 = 1%% do saldo atual | mínimo R$ %.2f | gales iniciais=%s | multiplicador=x%.1f", ENTRADA_MINIMA, GALES_INICIAIS, MULTIPLICADOR_GALE)
+log.info("ENTRADA BANCA 1 = 1%% do saldo atual | mínimo R$ %.2f | progressão: loss +2 gale(s), win -1 (mínimo 0) | início=%s | multiplicador=x%.1f", ENTRADA_MINIMA, GALES_INICIAIS, MULTIPLICADOR_GALE)
 
 log.info(
     "GERENCIAMENTO | banca principal 1%% do saldo atual (mín. R$ 2) + 1 gale x2; recuperação integral dos losses pendentes em sinal diferente; pré-stop 25%% do saldo atual reinicia as duas bancas e zera pendência; sem stop-win/stop-loss | TIMEFRAMES: %s",

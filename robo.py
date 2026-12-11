@@ -185,7 +185,7 @@ MULTIPLICADORES_POR_BANCA = {"BANCA 1": 2.0, "BANCA RECUPERACAO": 2.0}
 # Uma banca principal opera sinais; a banca de recuperação quita losses pendentes da Banca 1.
 RECUPERACAO_ATE_WIN = False
 GALES_INICIAIS = 1
-GALES_MINIMOS = 0
+GALES_MINIMOS = 1
 GALES_POR_CICLO = 1
 MAX_GALES = None
 
@@ -718,7 +718,7 @@ def conectar():
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
             f"💰 Banca 1: entrada de 1% do saldo atual (mín. R$ 2); recuperação: 100% do déficit líquido da Banca 1 (mín. R$ 2)\n"
             f"🛡 Pré-stop loss: 25% do saldo atual; limite agora R$ {obter_limite_pre_stop_loss_brl(saldo):.2f}; reinicia as bancas ao atingir\n"
-            f"📈 Ambas as bancas: começam com 1 gale; sequência loss +2, win -1 (mínimo 0).\n"
+            f"📈 Ambas as bancas: começam com 1 gale; sequência loss +2, win -1 (mínimo 1).\n"
             "🔁 A recuperação é ativada quando a Banca 1 fica com resultado líquido negativo.\n"
             "📊 A recuperação acompanha o próximo sinal e usa todo o déficit da Banca 1.\n"
             
@@ -2256,7 +2256,7 @@ def snapshot_gestao_global():
             "recuperacoes_em_curso": sorted(recuperacoes_em_curso),
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "Banca 1 e Recuperação: começam com 1 gale x2; cada sequência com loss líquido soma 2 gales, cada sequência com win líquido retira 1 até 0. O pré-stop de 25% do saldo atual limita as entradas. A recuperação cobre losses pendentes da Banca 1.",
+            "regra_gales": "Banca 1 e Recuperação: começam com 1 gale x2; cada sequência com loss líquido soma 2 gales, cada sequência com win líquido retira 1 até 1. O pré-stop de 25% do saldo atual limita as entradas. A recuperação cobre losses pendentes da Banca 1.",
             "gales_sem_limite": True,
             "max_gales_por_banca": {banca: None for banca in BANCAS},
             "multiplicador_gale": MULTIPLICADORES_POR_BANCA.get(BANCA_PRINCIPAL, MULTIPLICADOR_GALE),
@@ -2301,7 +2301,7 @@ def snapshot_gestao_global():
             "envios_indeterminados_count": len(envios_indeterminados),
             "ordens_pendentes": len(ordens_pendentes),
             "ciclos": "A Banca de Recuperação acompanha o próximo sinal enquanto houver loss bruto pendente da Banca 1.",
-            "regra_recuperacao": "A entrada de recuperação é o total dos losses brutos da Banca 1 ainda não cobertos pelo lucro líquido da própria recuperação, independente do saldo PRACTICE e sem descontar wins da Banca 1. Mínimo R$ 2; progressão por sequência: loss +2 gales, win -1 até 0; multiplicador x2.",
+            "regra_recuperacao": "A entrada de recuperação é o total dos losses brutos da Banca 1 ainda não cobertos pelo lucro líquido da própria recuperação, independente do saldo PRACTICE e sem descontar wins da Banca 1. Mínimo R$ 2; progressão por sequência: loss +2 gales, win -1 até 1; multiplicador x2.",
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
         }

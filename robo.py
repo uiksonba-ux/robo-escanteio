@@ -718,7 +718,7 @@ def conectar():
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
             f"💰 Banca 1: entrada de 1% do saldo atual (mín. R$ 2); recuperação: 100% do déficit líquido da Banca 1 (mín. R$ 2)\n"
             f"🛡 Pré-stop loss: 25% do saldo atual; limite agora R$ {obter_limite_pre_stop_loss_brl(saldo):.2f}; reinicia as bancas ao atingir\n"
-            f"📈 Banca 1 e recuperação: 1 gale x2 cada; stop-win e stop-loss desativados.\n"
+            f"📈 Banca 1: começa com 1 gale; sequência loss +2, win -1 (mínimo 0). Recuperação: 1 gale x2 fixo.\n"
             "🔁 A recuperação é ativada quando a Banca 1 fica com resultado líquido negativo.\n"
             "📊 A recuperação acompanha o próximo sinal e usa todo o déficit da Banca 1.\n"
             
@@ -3713,7 +3713,7 @@ log.info(
 log.info("ENTRADA BANCA 1 = 1%% do saldo atual | mínimo R$ %.2f | progressão: loss +2 gale(s), win -1 (mínimo 0) | início=%s | multiplicador=x%.1f", ENTRADA_MINIMA, GALES_INICIAIS, MULTIPLICADOR_GALE)
 
 log.info(
-    "GERENCIAMENTO | banca principal 1%% do saldo atual (mín. R$ 2) + 1 gale x2; recuperação integral dos losses pendentes em sinal diferente; pré-stop 25%% do saldo atual reinicia as duas bancas e zera pendência; sem stop-win/stop-loss | TIMEFRAMES: %s",
+    "GERENCIAMENTO | banca principal 1%% do saldo atual (mín. R$ 2); começa com 1 gale, sequência loss +2 e win -1 até 0; recuperação mantém 1 gale x2; pré-stop 25%% do saldo atual | TIMEFRAMES: %s",
     " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))
 )
 

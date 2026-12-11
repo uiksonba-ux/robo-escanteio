@@ -3773,7 +3773,7 @@ log.info(
 log.info("ENTRADA POR BANCA DE SINAL = 1%% do saldo atual | mínimo R$ %.2f | progressão: loss +2 gale(s), win -1 (mínimo 1) | início=%s | multiplicador=x%.1f", ENTRADA_MINIMA, GALES_INICIAIS, MULTIPLICADOR_GALE)
 
 log.info(
-    "GERENCIAMENTO | banca principal 1%% do saldo atual (mín. R$ 2); ambas começam com 1 gale, sequência loss +2 e win -1 até 1; recuperação integral; pré-stop 25%% do saldo atual | TIMEFRAMES: %s",
+    "GERENCIAMENTO | três bancas de sinal, cada uma com entrada de 1%% do saldo atual (mín. R$ 2), progressão loss +2 e win -1 até 1; uma banca de recuperação compartilhada a 100%% dos losses brutos; pré-stop 25%% do saldo atual | TIMEFRAMES: %s",
     " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))
 )
 

@@ -718,7 +718,7 @@ def conectar():
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
             f"💰 Banca 1: entrada de 1% do saldo atual (mín. R$ 2); recuperação: 100% do déficit líquido da Banca 1 (mín. R$ 2)\n"
             f"🛡 Pré-stop loss: 25% do saldo atual; limite agora R$ {obter_limite_pre_stop_loss_brl(saldo):.2f}; reinicia as bancas ao atingir\n"
-            f"📈 Banca 1: começa com 1 gale; sequência loss +2, win -1 (mínimo 0). Recuperação: 1 gale x2 fixo.\n"
+            f"📈 Ambas as bancas: começam com 1 gale; sequência loss +2, win -1 (mínimo 0).\n"
             "🔁 A recuperação é ativada quando a Banca 1 fica com resultado líquido negativo.\n"
             "📊 A recuperação acompanha o próximo sinal e usa todo o déficit da Banca 1.\n"
             
@@ -1880,14 +1880,10 @@ def atualizar_progressao_gale(banca, nivel, resultado):
     with estado_lock:
         dados = estado_frentes[banca]
         atual = max(GALES_MINIMOS, int(dados.get("gale_progression_level", GALES_INICIAIS)))
-        if banca == BANCA_PRINCIPAL:
-            if resultado == "loss":
-                atual += 2
-            elif resultado == "win":
-                atual = max(GALES_MINIMOS, atual - 1)
-        else:
-            # A banca de recuperação mantém sempre seu gale fixo.
-            atual = GALES_INICIAIS
+        if resultado == "loss":
+            atual += 2
+        elif resultado == "win":
+            atual = max(GALES_MINIMOS, atual - 1)
         dados["gale_progression_level"] = atual
         dados["gale_atual"] = atual
         dados["gales_reativos"] = atual
@@ -1899,8 +1895,6 @@ def atualizar_progressao_gale(banca, nivel, resultado):
 
 def gales_configurados_banca_locked(banca):
     """Retorna os gales previstos para a próxima sequência desta banca."""
-    if banca == BANCA_RECUPERACAO:
-        return GALES_INICIAIS
     dados = estado_frentes[banca]
     return max(GALES_MINIMOS, int(dados.get("gale_progression_level", GALES_INICIAIS)))
 
@@ -2262,9 +2256,9 @@ def snapshot_gestao_global():
             "recuperacoes_em_curso": sorted(recuperacoes_em_curso),
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "Banca 1: começa com 1 gale x2; cada sequência com loss líquido soma 2 gales, cada sequência com win líquido retira 1 até 0. O pré-stop de 25% do saldo atual limita as entradas. Recuperação: entrada para quitar o loss pendente, com 1 gale x2 fixo.",
+            "regra_gales": "Banca 1 e Recuperação: começam com 1 gale x2; cada sequência com loss líquido soma 2 gales, cada sequência com win líquido retira 1 até 0. O pré-stop de 25% do saldo atual limita as entradas. A recuperação cobre losses pendentes da Banca 1.",
             "gales_sem_limite": True,
-            "max_gales_por_banca": {BANCA_PRINCIPAL: None, BANCA_RECUPERACAO: GALES_INICIAIS},
+            "max_gales_por_banca": {banca: None for banca in BANCAS},
             "multiplicador_gale": MULTIPLICADORES_POR_BANCA.get(BANCA_PRINCIPAL, MULTIPLICADOR_GALE),
             "multiplicadores_por_banca": MULTIPLICADORES_POR_BANCA,
             "direcao_por_banca": {b: ("sinal próprio do filtro selecionado" if b in BANCAS_SINAL else "sinal do filtro líder; gales mantêm direção") for b in BANCAS},
@@ -2307,7 +2301,7 @@ def snapshot_gestao_global():
             "envios_indeterminados_count": len(envios_indeterminados),
             "ordens_pendentes": len(ordens_pendentes),
             "ciclos": "A Banca de Recuperação acompanha o próximo sinal enquanto houver loss bruto pendente da Banca 1.",
-            "regra_recuperacao": "A entrada de recuperação é o total dos losses brutos da Banca 1 ainda não cobertos pelo lucro líquido da própria recuperação, independente do saldo PRACTICE e sem descontar wins da Banca 1. Mínimo R$ 2, 1 gale x2; sem stop-win/stop-loss.",
+            "regra_recuperacao": "A entrada de recuperação é o total dos losses brutos da Banca 1 ainda não cobertos pelo lucro líquido da própria recuperação, independente do saldo PRACTICE e sem descontar wins da Banca 1. Mínimo R$ 2; progressão por sequência: loss +2 gales, win -1 até 0; multiplicador x2.",
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
         }
@@ -3713,7 +3707,7 @@ log.info(
 log.info("ENTRADA BANCA 1 = 1%% do saldo atual | mínimo R$ %.2f | progressão: loss +2 gale(s), win -1 (mínimo 0) | início=%s | multiplicador=x%.1f", ENTRADA_MINIMA, GALES_INICIAIS, MULTIPLICADOR_GALE)
 
 log.info(
-    "GERENCIAMENTO | banca principal 1%% do saldo atual (mín. R$ 2); começa com 1 gale, sequência loss +2 e win -1 até 0; recuperação mantém 1 gale x2; pré-stop 25%% do saldo atual | TIMEFRAMES: %s",
+    "GERENCIAMENTO | banca principal 1%% do saldo atual (mín. R$ 2); ambas começam com 1 gale, sequência loss +2 e win -1 até 0; recuperação integral; pré-stop 25%% do saldo atual | TIMEFRAMES: %s",
     " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))
 )
 

@@ -2285,7 +2285,7 @@ def snapshot_gestao_global():
             "max_gales_por_banca": {banca: None for banca in BANCAS},
             "multiplicador_gale": MULTIPLICADORES_POR_BANCA.get(BANCA_PRINCIPAL, MULTIPLICADOR_GALE),
             "multiplicadores_por_banca": MULTIPLICADORES_POR_BANCA,
-            "direcao_por_banca": {b: ("sinal próprio de filtro distinto" if b in BANCAS_SINAL else "próximo sinal elegível diferente dos losses pendentes") for b in BANCAS},
+            "direcao_por_banca": {b: ("sinal exclusivo de ativo/direção" if b in BANCAS_SINAL else "próximo sinal elegível diferente dos losses pendentes") for b in BANCAS},
             "recuperacao_por_dobra": False,
             "recuperacao_compartilhada": True,
             "recuperacao_percentual": 100.0,
@@ -2309,7 +2309,7 @@ def snapshot_gestao_global():
             "quantidade_bancas": QTD_BANCAS,
             "quantidade_bancas_sinal_ativas": qtd_sinal_ativas,
             "faixa_lucro_percentual_atual": round(percentual_lucro_atual_locked() * 100, 2),
-            "faixas_bancas": "Três bancas de sinal independentes. A banca única de recuperação é ativada quando houver loss bruto pendente em qualquer uma; opera depois que os sinais abertos terminam.",
+            "faixas_bancas": "Cada banca de sinal recebe uma oportunidade de ativo/direção diferente; só uma banca opera cada sinal. A banca única de recuperação entra depois que os sinais abertos terminam quando houver loss bruto pendente.",
             "bancas_sinal_ativas": bancas_sinal_ativas,
             "filtros_sinais": assertividade_filtros["filtros"],
             "filtro_lider": assertividade_filtros["filtro_lider"],
@@ -2587,7 +2587,7 @@ def registrar_resultado_ordem(order_id, resultado, lucro):
 
 
 def registrar_resultado_entrada_compartilhada(pair_id, banca, resultado_centavos):
-    """Soma os resultados das bancas da mesma rodada, com sinais próprios, no saldo da sessão."""
+    """Registra o resultado de cada sinal independente no saldo da sessão."""
     global lucro_liquido_pareado_centavos
     if not pair_id:
         return
@@ -2901,7 +2901,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao, filtro=Non
 
 
 def reservar_bancas_sinais(ativo, candidatos, timeframe, expiracao):
-    """Distribui até três filtros entre as bancas de sinal ou reserva a única recuperação."""
+    """Reserva um sinal por ativo para uma banca livre, ou a única recuperação."""
     global entrada_compartilhada_total_brl, entrada_base_atual_brl
     global divida_recuperacao_compartilhada_centavos, modo_recuperacao_compartilhada
     ativo = str(ativo).strip().upper()
@@ -2970,13 +2970,16 @@ def reservar_bancas_sinais(ativo, candidatos, timeframe, expiracao):
                 banca for banca in BANCAS_SINAL
                 if not _banca_ocupada_locked(banca)
             ]
-            pares = list(zip(bancos_livres, candidatos_validos))
-            if not pares:
+            if not bancos_livres:
                 return {}
-            for banca, candidato in pares:
-                entradas[banca] = entrada_principal_brl
-                prejuizos[banca] = 0.0
-                sinais_por_banca[banca] = candidato
+            # Uma chamada representa um ativo/direção: atribuímos um único
+            # candidato a uma única banca. O ativo fica bloqueado até fechar,
+            # para que outra banca só receba um sinal de ativo diferente.
+            banca = bancos_livres[0]
+            candidato = candidatos_validos[0]
+            entradas[banca] = entrada_principal_brl
+            prejuizos[banca] = 0.0
+            sinais_por_banca[banca] = candidato
 
         try:
             valores_conta = {
@@ -3008,7 +3011,7 @@ def reservar_bancas_sinais(ativo, candidatos, timeframe, expiracao):
 
         total_brl = sum(entradas[banca] for banca in selecionadas)
         pair_id = f"{time.monotonic_ns()}:{ativo}:{','.join(selecionadas)}"
-        modo = "recuperacao_apos_loss" if BANCA_RECUPERACAO in selecionadas else "tres_bancas_sinal"
+        modo = "recuperacao_apos_loss" if BANCA_RECUPERACAO in selecionadas else "sinal_independente"
         pares_compartilhados[pair_id] = {
             "membros": list(selecionadas),
             "entrada_total_brl": total_brl,
@@ -3051,7 +3054,7 @@ def reservar_bancas_sinais(ativo, candidatos, timeframe, expiracao):
     return reservas
 
 def disparar_sinais_bancas(ativo, candidatos, timeframe, expiracao):
-    """Distribui sinais próprios de filtros distintos às bancas operacionais."""
+    """Envia um único sinal para uma banca livre; outras usam outros ativos."""
     reservas = reservar_bancas_sinais(ativo, candidatos, timeframe, expiracao)
     if not reservas:
         return False
@@ -3550,7 +3553,7 @@ def home():
 
         "distribuicao":
             (
-                "Bancas operacionais recebem sinais próprios dos filtros; a recuperação condicional usa o filtro mais assertivo: "
+                "Cada banca de sinal recebe um ativo/direção diferente; recuperação condicional usa um sinal ainda não perdido: "
                 + "; ".join(
                     f"{banca} = {' · '.join(f'M{tf}' for tf in TIMEFRAME_POR_BANCA[banca])}"
                     for banca in BANCAS

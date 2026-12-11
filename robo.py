@@ -191,7 +191,7 @@ MAX_GALES = 1
 
 RECUPERACAO_PERCENTUAL = 1.0
 PRE_STOP_LOSS_BRL = Decimal("0.00")  # compatibilidade com configuracao antiga fixa
-PRE_STOP_LOSS_PERCENTUAL = Decimal("0.50")
+PRE_STOP_LOSS_PERCENTUAL = Decimal("0.25")
 PORTFOLIO_EXPIRY_GRACE_SECONDS = 300
 
 QTD_BANCAS = 2
@@ -717,7 +717,7 @@ def conectar():
             f"⏱ {' · '.join(f'M{tf}' for tf in sorted(TIMEFRAMES))} | Opções digitais CALL/PUT\n"
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
             f"💰 Banca 1: entrada de 1% do saldo atual (mín. R$ 2); recuperação: 100% do déficit líquido da Banca 1 (mín. R$ 2)\n"
-            f"🛡 Pré-stop loss: 50% do saldo atual; limite agora R$ {obter_limite_pre_stop_loss_brl(saldo):.2f}; reinicia as bancas ao atingir\n"
+            f"🛡 Pré-stop loss: 25% do saldo atual; limite agora R$ {obter_limite_pre_stop_loss_brl(saldo):.2f}; reinicia as bancas ao atingir\n"
             f"📈 Banca 1 e recuperação: 1 gale x2 cada; stop-win e stop-loss desativados.\n"
             "🔁 A recuperação é ativada quando a Banca 1 fica com resultado líquido negativo.\n"
             "📊 A recuperação acompanha o próximo sinal e usa todo o déficit da Banca 1.\n"
@@ -2135,7 +2135,7 @@ def reiniciar_gestao_banca_apos_pre_stop(banca, perda_operacao):
     )
     telegram(
         f"🛑 PRÉ STOP-LOSS | {banca}\n"
-        f"Limite fixo: R$ {obter_limite_pre_stop_loss_brl():.2f}. "
+        f"Limite atual (25% do saldo): R$ {obter_limite_pre_stop_loss_brl():.2f}. "
         "O ciclo das bancas foi reiniciado, a pendência de recuperação foi zerada "
         "e o histórico global foi mantido. IQ Option PRACTICE"
     )
@@ -2278,9 +2278,9 @@ def snapshot_gestao_global():
             "assertividade_filtro_lider": assertividade_filtros["assertividade_lider"],
             "filtros_minimo_amostras": FILTROS_MIN_AMOSTRAS,
             "pre_stop_loss_conta": obter_limite_pre_stop_loss_conta(),
-            "pre_stop_loss_percentual": 50.0,
+            "pre_stop_loss_percentual": 25.0,
             "pre_stop_loss_tipo": "percentual_saldo_atual",
-            "regra_pre_stop_loss": "Ativo: limite de 50% do saldo atual; recalculado conforme o saldo muda. Ao atingir, reinicia as duas bancas e zera a pendência de recuperação.",
+            "regra_pre_stop_loss": "Ativo: limite de 25% do saldo atual; recalculado conforme o saldo muda. Ao atingir, reinicia as duas bancas e zera a pendência de recuperação.",
             "multiplicadores_por_gales": {str(n): MULTIPLICADOR_GALE for n in range(GALES_INICIAIS + 1)},
             "envio_indeterminado": dict(next(iter(envios_indeterminados.values())) if envios_indeterminados else {}) or None,
             "envios_indeterminados": [dict(item) for item in envios_indeterminados.values()],
@@ -3692,7 +3692,7 @@ log.info(
 log.info("ENTRADA BANCA 1 = 1%% do saldo atual | mínimo R$ %.2f | gales iniciais=%s | multiplicador=x%.1f", ENTRADA_MINIMA, GALES_INICIAIS, MULTIPLICADOR_GALE)
 
 log.info(
-    "GERENCIAMENTO | banca principal 1%% do saldo atual (mín. R$ 2) + 1 gale x2; recuperação integral dos losses pendentes em sinal diferente; pré-stop 50%% do saldo atual reinicia as duas bancas e zera pendência; sem stop-win/stop-loss | TIMEFRAMES: %s",
+    "GERENCIAMENTO | banca principal 1%% do saldo atual (mín. R$ 2) + 1 gale x2; recuperação integral dos losses pendentes em sinal diferente; pré-stop 25%% do saldo atual reinicia as duas bancas e zera pendência; sem stop-win/stop-loss | TIMEFRAMES: %s",
     " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))
 )
 

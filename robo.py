@@ -184,9 +184,9 @@ MULTIPLICADORES_POR_BANCA = {"BANCA 1": 2.0, "BANCA 2": 2.0, "BANCA 3": 2.0, "BA
 
 # Três bancas operam sinais independentes; uma banca compartilhada quita os losses pendentes.
 RECUPERACAO_ATE_WIN = False
-GALES_INICIAIS = 1
-GALES_MINIMOS = 1
-GALES_POR_CICLO = 1
+GALES_INICIAIS = 0
+GALES_MINIMOS = 0
+GALES_POR_CICLO = 0
 MAX_GALES = None
 
 RECUPERACAO_PERCENTUAL = 1.0
@@ -718,7 +718,7 @@ def conectar():
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
             f"💰 Cada banca de sinal: 1% do saldo atual (mín. R$ 2); recuperação compartilhada: 100% dos losses brutos das três bancas (mín. R$ 2)\n"
             f"🛡 Pré-stop loss: 25% do saldo atual; limite agora R$ {obter_limite_pre_stop_loss_brl(saldo):.2f}; reinicia as bancas ao atingir\n"
-            f"📈 As quatro bancas: começam com 1 gale; loss +2 gales, win -1 (mínimo 1).\n"
+            f"📈 As três bancas de sinal e a recuperação começam com 0 gale; loss +2, win -1 (mínimo 0).\n"
             "🔁 A recuperação inicia após loss em qualquer uma das três bancas e aguarda os sinais em aberto terminarem.\n"
             "📊 A banca única de recuperação usa o déficit acumulado das três bancas de sinal.\n"
             
@@ -2280,7 +2280,7 @@ def snapshot_gestao_global():
             "recuperacoes_em_curso": sorted(recuperacoes_em_curso),
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "Bancas 1, 2, 3 e Recuperação: começam com 1 gale x2; cada sequência com loss líquido soma 2 gales, cada sequência com win líquido retira 1 até 1. Cada banca mantém contagem independente. Pré-stop de 25% do saldo atual.",
+            "regra_gales": "Bancas 1, 2, 3 e Recuperação: começam com 0 gale x2; cada sequência com loss líquido soma 2 gales, cada sequência com win líquido retira 1 até 0. Cada banca mantém contagem independente. Pré-stop de 25% do saldo atual.",
             "gales_sem_limite": True,
             "max_gales_por_banca": {banca: None for banca in BANCAS},
             "multiplicador_gale": MULTIPLICADORES_POR_BANCA.get(BANCA_PRINCIPAL, MULTIPLICADOR_GALE),
@@ -2325,7 +2325,7 @@ def snapshot_gestao_global():
             "envios_indeterminados_count": len(envios_indeterminados),
             "ordens_pendentes": len(ordens_pendentes),
             "ciclos": "A banca única de recuperação acompanha um sinal elegível quando houver loss bruto pendente em qualquer uma das três bancas.",
-            "regra_recuperacao": "Uma banca de recuperação cobre a soma dos losses brutos das três bancas de sinal, sem descontar wins das bancas de sinal; ganhos da recuperação abatem a dívida e losses da recuperação a aumentam. Mínimo R$ 2; progressão própria: loss +2 gales, win -1 até 1; multiplicador x2.",
+            "regra_recuperacao": "Uma única operação da banca de recuperação usa o total dos losses brutos acumulados pelas três bancas de sinal; não desconta wins delas. Ganhos da recuperação abatem a dívida e losses da recuperação a aumentam. Entrada mínima R$ 2; começa com 0 gale, loss +2 e win -1 até 0; multiplicador x2.",
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
         }
@@ -3773,10 +3773,10 @@ log.info(
     EXECUTAR_ORDENS
 )
 
-log.info("ENTRADA POR BANCA DE SINAL = 1%% do saldo atual | mínimo R$ %.2f | progressão: loss +2 gale(s), win -1 (mínimo 1) | início=%s | multiplicador=x%.1f", ENTRADA_MINIMA, GALES_INICIAIS, MULTIPLICADOR_GALE)
+log.info("ENTRADA POR BANCA DE SINAL = 1%% do saldo atual | mínimo R$ %.2f | progressão: loss +2 gale(s), win -1 (mínimo 0) | início=%s | multiplicador=x%.1f", ENTRADA_MINIMA, GALES_INICIAIS, MULTIPLICADOR_GALE)
 
 log.info(
-    "GERENCIAMENTO | três bancas de sinal, cada uma com entrada de 1%% do saldo atual (mín. R$ 2), progressão loss +2 e win -1 até 1; uma banca de recuperação compartilhada a 100%% dos losses brutos; pré-stop 25%% do saldo atual | TIMEFRAMES: %s",
+    "GERENCIAMENTO | três bancas de sinal, cada uma com entrada de 1%% do saldo atual (mín. R$ 2), começam com 0 gale; loss +2, win -1 até 0; uma banca de recuperação agrega os losses brutos e começa com 0 gale; pré-stop 25%% do saldo atual | TIMEFRAMES: %s",
     " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))
 )
 

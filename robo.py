@@ -2180,6 +2180,106 @@ def verificar_pre_stop_loss():
 
 
 def snapshot_gestao_global():
+    with estado_lock:
+        assertividade_filtros = snapshot_filtros()
+        entrada_principal_brl = calcular_entrada_principal_brl(ultimo_saldo_demo, api)
+        deficit_brl = saldo_negativo_sessao_brl_locked()
+        entrada_recuperacao = max(ENTRADA_MINIMA_RECUPERACAO_BRL, deficit_brl) if deficit_brl > 0 else 0.0
+        qtd_sinal_ativas = quantidade_bancas_sinal_por_faixa_locked()
+        bancas_sinal_ativas = BANCAS_SINAL[:qtd_sinal_ativas]
+        entradas_brl = {banca: entrada_principal_brl for banca in BANCAS_SINAL}
+        entradas_brl[BANCA_RECUPERACAO] = entrada_recuperacao
+        membros_ativos = list(bancas_sinal_ativas) + ([BANCA_RECUPERACAO] if deficit_brl > 0 else [])
+        entrada_total = sum(entradas_brl[banca] for banca in membros_ativos)
+        multiplicador_principal = MULTIPLICADORES_POR_BANCA.get(BANCA_PRINCIPAL, MULTIPLICADOR_GALE)
+        exposicao_maxima = len(bancas_sinal_ativas) * entrada_principal_brl * sum(multiplicador_principal ** n for n in range(MAX_GALES + 1))
+        if deficit_brl > 0:
+            exposicao_maxima += entrada_recuperacao * sum(2.0 ** n for n in range(MAX_GALES + 1))
+        return {
+            "entrada_base": obter_entrada_base(banca=BANCA_PRINCIPAL),
+            "entrada_total_compartilhada_brl": entrada_total,
+            "exposicao_maxima_sinal_brl": exposicao_maxima,
+            "saldo_minimo_para_entradas_iniciais_brl": entrada_total,
+            "saldo_minimo_para_sequencia_completa_brl": exposicao_maxima,
+            "entrada_por_banca_brl": entrada_principal_brl,
+            "entradas_por_banca_brl": entradas_brl,
+            "entrada_base_usd": None,
+            "entrada_base_brl": entrada_principal_brl,
+            "entrada_minima_brl": ENTRADA_MINIMA,
+            "moeda_entrada": getattr(api, "currency", "BRL"),
+            "meta_lucro_brl": META_LUCRO_BRL,
+            "stop_win_brl": 0.0,
+            "stop_win_conta": 0.0,
+            "regra_stop_win": "Desativado.",
+            "entrada_percentual": 1.0,
+            "entrada_percentual_principal": 1.0,
+            "entrada_minima_principal_brl": ENTRADA_MINIMA,
+            "lucro_liquido_sessao_brl": lucro_liquido_pareado_centavos / 100,
+            "stop_win_pareado_pendente": False,
+            "entrada_minima": ENTRADA_MINIMA,
+            "saldo_practice_referencia": ultimo_saldo_demo,
+            "resultado_liquido_global": resultado_global_centavos / 100,
+            "prejuizo_global": deficit_brl,
+            "prejuizo_neto_por_banca": {b: estado_frentes[b]["prejuizo_acumulado"] for b in BANCAS},
+            "perdas_brutas_banca1_brl": perdas_brutas_banca1_centavos / 100,
+            "resultado_liquido_recuperacao_brl": resultado_liquido_recuperacao_centavos / 100,
+            "recuperacao_pendente_global": deficit_brl,
+            "divida_recuperacao_compartilhada_brl": deficit_brl,
+            "modo_recuperacao_compartilhada": deficit_brl > 0,
+            "limiar_ativacao_recuperacao_brl": 0.01,
+            "recuperacao_pendente_por_banca": recuperacao_compartilhada_por_banca_locked(),
+            "recuperacoes_em_curso": sorted(recuperacoes_em_curso),
+            "entradas_globais_aceitas": entradas_globais_aceitas,
+            "reinicializacao_gales_por_contagem": False,
+            "regra_gales": "Banca 1: entrada fixa de R$ 2 e 1 gale x2. Recuperação: losses ainda pendentes da Banca 1 (mínimo R$ 2); resultado líquido da recuperação abate somente a dívida atual. Um gale x2.",
+            "gales_sem_limite": False,
+            "max_gales_por_banca": MAX_GALES,
+            "multiplicador_gale": MULTIPLICADORES_POR_BANCA.get(BANCA_PRINCIPAL, MULTIPLICADOR_GALE),
+            "multiplicadores_por_banca": MULTIPLICADORES_POR_BANCA,
+            "direcao_por_banca": {b: ("sinal próprio do filtro selecionado" if b in BANCAS_SINAL else "sinal do filtro líder; gales mantêm direção") for b in BANCAS},
+            "recuperacao_por_dobra": False,
+            "recuperacao_compartilhada": True,
+            "recuperacao_percentual": 100.0,
+            "pre_stop_loss_brl": obter_limite_pre_stop_loss_brl(),
+            "assertividade_global": taxa_global_janela_real(),
+            "wins_ciclo_assertividade": placar_global_janela_real()[0],
+            "losses_ciclo_assertividade": placar_global_janela_real()[1],
+            "sinais_encerrados_no_ciclo_assertividade": sinais_fechados_janela_global,
+            "limite_reset_assertividade_global": 100,
+            "gales_proximos": GALES_INICIAIS,
+            "assertividade_por_banca": {b: taxa_banca_real(b) for b in BANCAS},
+            "gales_por_banca": {b: GALES_INICIAIS for b in BANCAS},
+            "gale_atual_por_banca": {b: GALES_INICIAIS for b in BANCAS},
+            "prejuizo_por_banca": recuperacao_compartilhada_por_banca_locked(),
+            "sequencia_gales": list(range(GALES_INICIAIS + 1)),
+            "entradas_por_gale": {n: round(entrada_principal_brl * multiplicador_principal ** n, 2) for n in range(GALES_INICIAIS + 1)},
+            "entradas_por_gale_por_banca": {
+                **{banca: {n: round(entrada_principal_brl * multiplicador_principal ** n, 2) for n in range(GALES_INICIAIS + 1)} for banca in BANCAS_SINAL},
+                BANCA_RECUPERACAO: {n: round(entrada_recuperacao * 2.0 ** n, 2) for n in range(GALES_INICIAIS + 1)},
+            },
+            "quantidade_bancas": QTD_BANCAS,
+            "quantidade_bancas_sinal_ativas": qtd_sinal_ativas,
+            "faixa_lucro_percentual_atual": round(percentual_lucro_atual_locked() * 100, 2),
+            "faixas_bancas": "Uma banca de sinal (Banca 1); a recuperação é ativada quando houver loss bruto pendente da Banca 1, sem descontar wins dessa banca.",
+            "bancas_sinal_ativas": bancas_sinal_ativas,
+            "filtros_sinais": assertividade_filtros["filtros"],
+            "filtro_lider": assertividade_filtros["filtro_lider"],
+            "assertividade_filtro_lider": assertividade_filtros["assertividade_lider"],
+            "filtros_minimo_amostras": FILTROS_MIN_AMOSTRAS,
+            "pre_stop_loss_conta": obter_limite_pre_stop_loss_conta(),
+            "pre_stop_loss_percentual": 0.0,
+            "pre_stop_loss_tipo": "fixo_brl",
+            "regra_pre_stop_loss": "Ativo: limite fixo de R$ 200; ao atingir, reinicia as duas bancas e zera a pendência de recuperação.",
+            "multiplicadores_por_gales": {str(n): MULTIPLICADOR_GALE for n in range(GALES_INICIAIS + 1)},
+            "envio_indeterminado": dict(next(iter(envios_indeterminados.values())) if envios_indeterminados else {}) or None,
+            "envios_indeterminados": [dict(item) for item in envios_indeterminados.values()],
+            "envios_indeterminados_count": len(envios_indeterminados),
+            "ordens_pendentes": len(ordens_pendentes),
+            "ciclos": "A Banca de Recuperação acompanha o próximo sinal enquanto houver loss bruto pendente da Banca 1.",
+            "regra_recuperacao": "A entrada de recuperação é o total dos losses brutos da Banca 1 ainda não cobertos pelo lucro líquido da própria recuperação, independente do saldo PRACTICE e sem descontar wins da Banca 1. Mínimo R$ 2, 1 gale x2; sem stop-win/stop-loss.",
+            "wins_progressao": vitorias_progressao,
+            "losses_progressao": perdas_progressao,
+        }
 
 def marcar_envio_indeterminado(banca, ativo, nivel, valor, motivo):
     """Isola a banca e o ativo até confirmar se a ordem foi aceita."""

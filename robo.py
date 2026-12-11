@@ -2325,7 +2325,7 @@ def snapshot_gestao_global():
             "envios_indeterminados_count": len(envios_indeterminados),
             "ordens_pendentes": len(ordens_pendentes),
             "ciclos": "A banca única de recuperação acompanha um sinal elegível quando houver loss bruto pendente em qualquer uma das três bancas.",
-            "regra_recuperacao": "Uma banca de recuperação cobre a soma dos losses brutos das três bancas de sinal, sem descontar wins das bancas de sinal; ganhos da recuperação abatem a dívida e losses da recuperação a aumentam. Mínimo R$ 2; progressão própria: loss +2 gales, win -1 até 1; multiplicador x2."
+            "regra_recuperacao": "Uma banca de recuperação cobre a soma dos losses brutos das três bancas de sinal, sem descontar wins das bancas de sinal; ganhos da recuperação abatem a dívida e losses da recuperação a aumentam. Mínimo R$ 2; progressão própria: loss +2 gales, win -1 até 1; multiplicador x2.",
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
         }

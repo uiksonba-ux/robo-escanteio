@@ -717,7 +717,7 @@ def conectar():
             "🏦 Três bancas de sinal independentes + uma banca única de recuperação compartilhada\n"
             f"⏱ {' · '.join(f'M{tf}' for tf in sorted(TIMEFRAMES))} | Opções digitais CALL/PUT\n"
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
-            f"💰 Cada banca de sinal: 1% do saldo atual (mín. R$ 2); recuperação compartilhada: 100% dos losses brutos das três bancas (mín. R$ 2)\n"
+            f"💰 Cada banca de sinal: 0,25% do saldo atual (mín. R$ 2); recuperação compartilhada: 100% dos losses brutos das três bancas (mín. R$ 2)\n"
             f"🛡 Pré-stop loss: 25% do saldo atual; limite agora R$ {obter_limite_pre_stop_loss_brl(saldo):.2f}; reinicia as bancas ao atingir\n"
             f"📈 As três bancas de sinal e a banca de recuperação usam 2 gales fixos por sequência.\n"
             "🔁 A recuperação inicia após loss em qualquer uma das três bancas e aguarda os sinais em aberto terminarem.\n"

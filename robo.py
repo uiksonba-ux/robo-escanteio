@@ -188,6 +188,8 @@ GALES_MINIMOS = 0
 GALES_POR_CICLO = 0
 MAX_GALES = 5
 PERDAS_PARA_AUMENTAR_GALE = 2
+BOOTSTRAP_GALE_PROGRESS = env_int("BOOTSTRAP_GALE_PROGRESS", 0, 0, MAX_GALES)
+BOOTSTRAP_PERDAS_DESDE_GALE = env_int("BOOTSTRAP_PERDAS_DESDE_GALE", 0, 0, PERDAS_PARA_AUMENTAR_GALE - 1)
 STOP_WIN_PERCENTUAL = Decimal("0.05")
 RECUPERACAO_PERCENTUAL = 1.0
 PRE_STOP_LOSS_BRL = Decimal("0.00")
@@ -414,7 +416,7 @@ resultado_global_centavos = 0
 ultimo_saldo_demo = None
 saldo_inicial_demo = None
 saldo_referencia_stop_win = None
-perdas_desde_ultimo_gale = 0
+perdas_desde_ultimo_gale = BOOTSTRAP_PERDAS_DESDE_GALE
 recuperacoes_em_curso = set()
 operacoes_ativas = {}
 ordens_pendentes = {}
@@ -489,9 +491,9 @@ estado_frentes = {
         "entrada_atual": ENTRADA_MINIMA,
         "pair_id": None,
         "entrada_compartilhada_total_brl": ENTRADA_COMPARTILHADA_INICIAL_BRL,
-        "gale_atual": GALES_INICIAIS,
-        "gale_progression_level": GALES_INICIAIS,
-        "gales_reativos": GALES_INICIAIS,
+        "gale_atual": BOOTSTRAP_GALE_PROGRESS,
+        "gale_progression_level": BOOTSTRAP_GALE_PROGRESS,
+        "gales_reativos": BOOTSTRAP_GALE_PROGRESS,
 
         "prejuizo_acumulado": 0.0,
         "pre_stop_loss_count": 0,
@@ -727,8 +729,8 @@ def conectar():
             entrada_compartilhada_total_brl = obter_entrada_compartilhada_base_brl(saldo, nova)
             entrada_compartilhada_inicializada = True
             log.info(
-                "ENTRADAS INICIAIS | bancas=%s | base_por_banca=R$ %.2f | gales=%s x%.1f",
-                QTD_BANCAS, entrada_compartilhada_total_brl, GALES_INICIAIS, MULTIPLICADOR_GALE,
+                "ENTRADAS INICIAIS | bancas=%s | base_por_banca=R$ %.2f | gale_atual=G%s x%.1f",
+                QTD_BANCAS, entrada_compartilhada_total_brl, BOOTSTRAP_GALE_PROGRESS, MULTIPLICADOR_GALE,
             )
         entrada = obter_entrada_base(saldo)
         moeda = nova.currency
@@ -1901,15 +1903,15 @@ def registrar_loss(
         ] += 1
 
 
-def atualizar_progressao_gale(banca, nivel, resultado):
-    """Conta cada LOSS contratual; WIN preserva o gale e o contador parcial."""
+def atualizar_progressao_gale(banca, gales_da_sequencia, resultado, nivel_final):
+    """A cada duas sequências encerradas em LOSS, soma um gale."""
     global perdas_desde_ultimo_gale
     stop_loss_g5 = False
     with estado_lock:
         dados = estado_frentes[banca]
         atual = max(0, min(MAX_GALES, int(dados.get("gale_progression_level", 0))))
         if resultado == "loss":
-            if int(nivel) >= MAX_GALES:
+            if int(gales_da_sequencia) >= MAX_GALES and int(nivel_final) >= MAX_GALES:
                 atual = 0
                 perdas_desde_ultimo_gale = 0
                 stop_loss_g5 = True
@@ -1925,8 +1927,11 @@ def atualizar_progressao_gale(banca, nivel, resultado):
             entrada_por_banca_brl_locked(banca) or ENTRADA_BASE_BRL, api
         )
     if stop_loss_g5:
-        log.warning("STOP LOSS G5 | banca=%s | loss no gale 5; gales zerados, continuando", banca)
-        telegram(f"🛑 STOP LOSS G5 | {banca}\nProgressão zerada; o robô continuará operando.")
+        log.warning("STOP LOSS G5 | banca=%s | sequência terminou em LOSS após alcançar G5; gales zerados, continuando", banca)
+        telegram(f"🛑 STOP LOSS G5 | {banca}\nSequência encerrada em LOSS após atingir G5. Gales zerados; o robô continua.")
+    elif resultado == "loss":
+        log.info("PROGRESSAO GALE | banca=%s | sequencia_loss=1 | perdas_ate_proximo_gale=%s | gale_atual=G%s",
+                 banca, perdas_desde_ultimo_gale, atual)
     return atual
 def gales_configurados_banca_locked(banca):
     """Retorna a progressão atual entre G0 e G5."""
@@ -2860,7 +2865,6 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao, filtro=Non
             resultado, lucro = aguardar_resultado_confirmado(order_id)
             if not registrar_resultado_ordem(order_id, resultado, lucro):
                 return
-            atualizar_progressao_gale(banca, nivel, resultado)
             log.info(
                 "RESULTADO %s | banca=%s | ativo=%s | order_id=%s | M%s | gale=G%s | lucro=%.2f | conta=PRACTICE",
                 resultado.upper(), banca, ativo, order_id, timeframe_analise,
@@ -2879,6 +2883,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao, filtro=Non
                 "loss" if resultado_sinal_centavos < 0 else
                 "draw"
             )
+            atualizar_progressao_gale(banca, gales, resultado_sinal, nivel)
             registrar_resultado_entrada_compartilhada(
                 pair_id, banca, resultado_sinal_centavos
             )

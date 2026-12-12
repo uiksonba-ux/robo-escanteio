@@ -193,7 +193,7 @@ BOOTSTRAP_PERDAS_DESDE_GALE = env_int("BOOTSTRAP_PERDAS_DESDE_GALE", 0, 0, PERDA
 STOP_WIN_PERCENTUAL = Decimal("0.05")
 RECUPERACAO_PERCENTUAL = 1.0
 PRE_STOP_LOSS_BRL = Decimal("0.00")
-PRE_STOP_LOSS_PERCENTUAL = Decimal("0.00")
+PRE_STOP_LOSS_PERCENTUAL = Decimal("0.30")
 PORTFOLIO_EXPIRY_GRACE_SECONDS = 300
 QTD_BANCAS = 1
 QTD_BANCAS_SINAL = 1
@@ -2115,7 +2115,7 @@ def calcular_entrada_recuperacao(perda_anterior, payout_liquido, saldo=None, luc
 
 
 def obter_limite_pre_stop_loss_conta(saldo=None):
-    """Calcula 50% do saldo atual da conta, na moeda da conta PRACTICE."""
+    """Calcula 30% do saldo atual da conta, na moeda da conta PRACTICE."""
     try:
         referencia = saldo if saldo is not None else ultimo_saldo_demo
         valor = Decimal(str(referencia))
@@ -2130,7 +2130,7 @@ def obter_limite_pre_stop_loss_conta(saldo=None):
 
 
 def obter_limite_pre_stop_loss_brl(saldo=None):
-    """Converte o limite de 50% do saldo atual para reais para exibição."""
+    """Converte o limite de 30% do saldo atual para reais para exibição."""
     try:
         limite_conta = obter_limite_pre_stop_loss_conta(saldo)
         return float(converter_conta_para_brl(limite_conta, api))
@@ -2140,7 +2140,7 @@ def obter_limite_pre_stop_loss_brl(saldo=None):
 
 
 def pre_stop_loss_atingido(perda_confirmada, proxima_entrada=0.0, saldo=None):
-    """Mantido apenas para compatibilidade; o pré-stop foi desativado."""
+    """Retorna se a perda acumulada e a próxima entrada alcançam o limite percentual."""
     if pre_stop_loss_pendente is not None:
         return True
     if PRE_STOP_LOSS_BRL <= 0 and PRE_STOP_LOSS_PERCENTUAL <= 0:
@@ -2153,7 +2153,7 @@ def pre_stop_loss_atingido(perda_confirmada, proxima_entrada=0.0, saldo=None):
     return perda_centavos >= limite_centavos or perda_centavos + proxima_centavos > limite_centavos
 
 def reiniciar_gestao_banca_apos_pre_stop(banca, perda_operacao):
-    """Reinicia as quatro bancas e zera a dívida compartilhada."""
+    """Reinicia o ciclo da banca após o pré-stop e zera a dívida de recuperação."""
     global pre_stop_loss_pendente, divida_recuperacao_compartilhada_centavos
     global perdas_brutas_bancas_sinal_centavos, resultado_liquido_recuperacao_centavos
     global sinais_perdedores_pendentes
@@ -2190,7 +2190,7 @@ def reiniciar_gestao_banca_apos_pre_stop(banca, perda_operacao):
     )
     telegram(
         f"🛑 PRÉ STOP-LOSS | {banca}\n"
-        f"Limite atual (25% do saldo): R$ {obter_limite_pre_stop_loss_brl():.2f}. "
+        f"Limite atual (30% do saldo): R$ {obter_limite_pre_stop_loss_brl():.2f}. "
         "O ciclo das bancas foi reiniciado, a pendência de recuperação foi zerada "
         "e o histórico global foi mantido. IQ Option PRACTICE"
     )
@@ -2234,7 +2234,7 @@ def processar_pre_stop_loss(banca, ativo):
 
 
 def verificar_pre_stop_loss():
-    """Aplica pré-stop pendente quando as quatro bancas estiverem livres."""
+    """Aplica o pré-stop pendente quando a banca estiver livre."""
     with estado_lock:
         if operacoes_ativas or ordens_pendentes or envios_indeterminados or reservas_pendentes:
             return False
@@ -2312,7 +2312,7 @@ def snapshot_gestao_global():
             "recuperacao_por_dobra": False,
             "recuperacao_compartilhada": False,
             "recuperacao_percentual": 100.0,
-            "pre_stop_loss_brl": 0.0,
+            "pre_stop_loss_brl": obter_limite_pre_stop_loss_brl(ultimo_saldo_demo),
             "assertividade_global": taxa_global_janela_real(),
             "wins_ciclo_assertividade": placar_global_janela_real()[0],
             "losses_ciclo_assertividade": placar_global_janela_real()[1],
@@ -2335,10 +2335,10 @@ def snapshot_gestao_global():
             "filtro_lider": assertividade_filtros["filtro_lider"],
             "assertividade_filtro_lider": assertividade_filtros["assertividade_lider"],
             "filtros_minimo_amostras": FILTROS_MIN_AMOSTRAS,
-            "pre_stop_loss_conta": 0.0,
-            "pre_stop_loss_percentual": 0.0,
-            "pre_stop_loss_tipo": "desativado",
-            "regra_pre_stop_loss": "Desativado; o stop loss é um LOSS no G5, que zera gales e mantém o robô operando.",
+            "pre_stop_loss_conta": obter_limite_pre_stop_loss_conta(ultimo_saldo_demo),
+            "pre_stop_loss_percentual": float(PRE_STOP_LOSS_PERCENTUAL * 100),
+            "pre_stop_loss_tipo": "percentual_saldo_atual",
+            "regra_pre_stop_loss": "Pré-stop em 30% do saldo atual. Bloqueia novas entradas se as perdas acumuladas mais a próxima entrada ultrapassarem o limite; após encerrar operações abertas, zera a dívida e os gales e continua operando.",
             "multiplicadores_por_gales": {str(n): multiplicador for n in range(MAX_GALES + 1)},
             "envio_indeterminado": dict(next(iter(envios_indeterminados.values())) if envios_indeterminados else {}) or None,
             "envios_indeterminados": [dict(item) for item in envios_indeterminados.values()],

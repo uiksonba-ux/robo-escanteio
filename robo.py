@@ -19,7 +19,7 @@ from iq_option_client import IQOptionClient
 # VERSÃO
 # ============================================================
 
-VERSAO = "BASKARAIDO-IQ-PRACTICE-THREE-SIGNAL-BANKS-SHARED-RECOVERY-PROGRESSIVE-GALES"
+VERSAO = "BASKARAIDO-IQ-PRACTICE-THREE-SIGNAL-BANKS-SHARED-RECOVERY-FIXED-TWO-GALES"
 
 app = Flask(__name__)
 
@@ -179,15 +179,16 @@ ENTRADA_MINIMA = 2.00
 
 MULTIPLICADOR_GALE = 2.0
 PERCENTUAL_ENTRADA_PRINCIPAL = env_float("ENTRADA_PERCENTUAL", 0.0025, 0.0)
-MULTIPLICADORES_POR_GALES = {nivel: 2.0 for nivel in range(2)}
+MULTIPLICADORES_POR_GALES = {nivel: 2.0 for nivel in range(3)}
 MULTIPLICADORES_POR_BANCA = {"BANCA 1": 2.0, "BANCA 2": 2.0, "BANCA 3": 2.0, "BANCA RECUPERACAO": 2.0}
 
 # Três bancas operam sinais independentes; uma banca compartilhada quita os losses pendentes.
 RECUPERACAO_ATE_WIN = False
-GALES_INICIAIS = 0
-GALES_MINIMOS = 0
-GALES_POR_CICLO = 0
-MAX_GALES = None
+GALES_FIXOS = 2
+GALES_INICIAIS = GALES_FIXOS
+GALES_MINIMOS = GALES_FIXOS
+GALES_POR_CICLO = GALES_FIXOS
+MAX_GALES = GALES_FIXOS
 
 RECUPERACAO_PERCENTUAL = 1.0
 PRE_STOP_LOSS_BRL = Decimal("0.00")  # compatibilidade com configuracao antiga fixa
@@ -718,7 +719,7 @@ def conectar():
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
             f"💰 Cada banca de sinal: 1% do saldo atual (mín. R$ 2); recuperação compartilhada: 100% dos losses brutos das três bancas (mín. R$ 2)\n"
             f"🛡 Pré-stop loss: 25% do saldo atual; limite agora R$ {obter_limite_pre_stop_loss_brl(saldo):.2f}; reinicia as bancas ao atingir\n"
-            f"📈 As três bancas de sinal e a recuperação começam com 0 gale; loss +2, win -1 (mínimo 0).\n"
+            f"📈 As três bancas de sinal e a banca de recuperação usam 2 gales fixos por sequência.\n"
             "🔁 A recuperação inicia após loss em qualquer uma das três bancas e aguarda os sinais em aberto terminarem.\n"
             "📊 A banca única de recuperação usa o déficit acumulado das três bancas de sinal.\n"
             
@@ -1875,15 +1876,11 @@ def registrar_loss(
 
 
 def atualizar_progressao_gale(banca, nivel, resultado):
-    """Atualiza a progressão uma vez pelo resultado líquido de cada sequência."""
-    del nivel
+    """Mantém duas tentativas de gale fixas em todas as bancas."""
+    del nivel, resultado
     with estado_lock:
         dados = estado_frentes[banca]
-        atual = max(GALES_MINIMOS, int(dados.get("gale_progression_level", GALES_INICIAIS)))
-        if resultado == "loss":
-            atual += 2
-        elif resultado == "win":
-            atual = max(GALES_MINIMOS, atual - 1)
+        atual = GALES_FIXOS
         dados["gale_progression_level"] = atual
         dados["gale_atual"] = atual
         dados["gales_reativos"] = atual
@@ -1894,9 +1891,9 @@ def atualizar_progressao_gale(banca, nivel, resultado):
 
 
 def gales_configurados_banca_locked(banca):
-    """Retorna os gales previstos para a próxima sequência desta banca."""
-    dados = estado_frentes[banca]
-    return max(GALES_MINIMOS, int(dados.get("gale_progression_level", GALES_INICIAIS)))
+    """Retorna os dois gales fixos configurados para qualquer banca."""
+    del banca
+    return GALES_FIXOS
 
 def multiplicador_por_banca(banca):
     return float(MULTIPLICADORES_POR_BANCA.get(banca, MULTIPLICADOR_GALE))
@@ -2787,7 +2784,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao, filtro=Non
         gales = int(contexto.get("gales", GALES_INICIAIS))
         log.info(
             "GESTAO | banca=%s | operação=%s | entrada_base=R$ %.2f | gales_na_sequencia=%s | "
-            "multiplicador=x%.1f | progressão de gales da banca | conta=PRACTICE",
+            "multiplicador=x%.1f | gales fixos=2 | conta=PRACTICE",
             banca, contexto["numero"], float(contexto["entrada_brl"]),
             gales, float(contexto.get("multiplicador", multiplicador_por_banca(banca))),
         )
@@ -3778,10 +3775,10 @@ log.info(
     EXECUTAR_ORDENS
 )
 
-log.info("ENTRADA POR BANCA DE SINAL = 1%% do saldo atual | mínimo R$ %.2f | progressão: loss +2 gale(s), win -1 (mínimo 0) | início=%s | multiplicador=x%.1f", ENTRADA_MINIMA, GALES_INICIAIS, MULTIPLICADOR_GALE)
+log.info("ENTRADA POR BANCA DE SINAL = 0,25%% do saldo atual | mínimo R$ %.2f | gales fixos=%s | multiplicador=x%.1f", ENTRADA_MINIMA, GALES_FIXOS, MULTIPLICADOR_GALE)
 
 log.info(
-    "GERENCIAMENTO | três bancas de sinal, cada uma com entrada de 1%% do saldo atual (mín. R$ 2), começam com 0 gale; loss +2, win -1 até 0; uma banca de recuperação agrega os losses brutos e começa com 0 gale; pré-stop 25%% do saldo atual | TIMEFRAMES: %s",
+    "GERENCIAMENTO | três bancas de sinal com 0,25%% do saldo atual (mín. R$ 2) e 2 gales fixos; uma banca de recuperação agrega os losses brutos e também usa 2 gales fixos; pré-stop 25%% do saldo atual | TIMEFRAMES: %s",
     " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))
 )
 

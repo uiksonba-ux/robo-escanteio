@@ -1,4 +1,4 @@
-const CACHE="baskaraido-operations-shell-v9";
+const CACHE="baskaraido-operations-shell-v10";
 const SHELL=["/app","/static/operations.html","/static/operations.webmanifest","/static/operations-icon.svg"];
 self.addEventListener("install",event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL)).then(()=>self.skipWaiting())));
 self.addEventListener("activate",event=>event.waitUntil((async()=>{const keys=await caches.keys();await Promise.all(keys.filter(key=>key!==CACHE).map(key=>caches.delete(key)));await self.clients.claim();const clients=await self.clients.matchAll({type:"window"});await Promise.all(clients.filter(client=>new URL(client.url).pathname==="/app").map(client=>client.navigate(client.url)));})()));

@@ -2009,15 +2009,20 @@ def atualizar_modo_recuperacao_locked():
 
 
 def bancas_ativas_locked():
-    """Libera até três bancas de sinal; com dívida, libera só a recuperação."""
+    """Libera as bancas de sinal sem interromper a recuperação compartilhada."""
     atualizar_modo_recuperacao_locked()
     if pre_stop_loss_pendente is not None:
         return []
-    if saldo_negativo_sessao_brl_locked() > 0:
-        if any(_banca_ocupada_locked(banca) for banca in BANCAS):
-            return []
-        return [BANCA_RECUPERACAO]
-    return [banca for banca in BANCAS_SINAL if not _banca_ocupada_locked(banca)]
+    ativas = [
+        banca for banca in BANCAS_SINAL
+        if not _banca_ocupada_locked(banca)
+    ]
+    if (
+        saldo_negativo_sessao_brl_locked() > 0
+        and not _banca_ocupada_locked(BANCA_RECUPERACAO)
+    ):
+        ativas.append(BANCA_RECUPERACAO)
+    return ativas
 
 def prejuizo_global_atual():
     return recuperacao_pendente_total()
@@ -2942,44 +2947,44 @@ def reservar_bancas_sinais(ativo, candidatos, timeframe, expiracao):
         entradas = {}
         prejuizos = {}
         sinais_por_banca = {}
-        if deficit_brl > 0:
-            # A recuperação começa somente depois de todas as bancas de sinal
-            # e ordens pendentes encerrarem; é a única banca ativa nesse modo.
-            if any(_banca_ocupada_locked(banca) for banca in BANCAS):
-                return {}
-            candidato = next(
-                (
-                    item for item in candidatos_validos
-                    if (ativo, item["direcao"]) not in sinais_perdedores_pendentes
-                ),
-                None,
-            )
-            if candidato is None:
-                log.info(
-                    "SINAL ADIADO | motivo=recuperacao_aguarda_sinal_diferente | ativo=%s",
-                    ativo,
-                )
-                return {}
+        bancos_livres = [
+            banca for banca in BANCAS_SINAL
+            if not _banca_ocupada_locked(banca)
+        ]
+        recuperacao_livre = (
+            deficit_brl > 0
+            and not _banca_ocupada_locked(BANCA_RECUPERACAO)
+        )
+        candidato_recuperacao = next(
+            (
+                item for item in candidatos_validos
+                if (ativo, item["direcao"]) not in sinais_perdedores_pendentes
+            ),
+            None,
+        )
+        if recuperacao_livre and candidato_recuperacao is not None:
+            # A recuperação toma uma oportunidade própria; as bancas de sinal
+            # permanecem livres para operar outros ativos em paralelo.
             entradas[BANCA_RECUPERACAO] = max(
                 ENTRADA_MINIMA_RECUPERACAO_BRL, deficit_brl
             )
             prejuizos[BANCA_RECUPERACAO] = deficit_brl
-            sinais_por_banca[BANCA_RECUPERACAO] = candidato
-        else:
-            bancos_livres = [
-                banca for banca in BANCAS_SINAL
-                if not _banca_ocupada_locked(banca)
-            ]
-            if not bancos_livres:
-                return {}
-            # Uma chamada representa um ativo/direção: atribuímos um único
-            # candidato a uma única banca. O ativo fica bloqueado até fechar,
-            # para que outra banca só receba um sinal de ativo diferente.
+            sinais_por_banca[BANCA_RECUPERACAO] = candidato_recuperacao
+        elif bancos_livres:
+            # Uma chamada representa um ativo/direção: uma banca por ativo.
+            # Assim as bancas principais e a recuperação usam sinais distintos.
             banca = bancos_livres[0]
             candidato = candidatos_validos[0]
             entradas[banca] = entrada_principal_brl
             prejuizos[banca] = 0.0
             sinais_por_banca[banca] = candidato
+        else:
+            if deficit_brl > 0 and recuperacao_livre:
+                log.info(
+                    "SINAL ADIADO | motivo=recuperacao_aguarda_sinal_diferente | ativo=%s",
+                    ativo,
+                )
+            return {}
 
         try:
             valores_conta = {

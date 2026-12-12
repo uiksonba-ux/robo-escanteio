@@ -178,7 +178,7 @@ TEMPO_BLOQUEIO = env_int(
 ENTRADA_MINIMA = 2.00
 
 MULTIPLICADOR_GALE = 2.0
-PERCENTUAL_ENTRADA_PRINCIPAL = 0.01
+PERCENTUAL_ENTRADA_PRINCIPAL = env_float("ENTRADA_PERCENTUAL", 0.0025, 0.0)
 MULTIPLICADORES_POR_GALES = {nivel: 2.0 for nivel in range(2)}
 MULTIPLICADORES_POR_BANCA = {"BANCA 1": 2.0, "BANCA 2": 2.0, "BANCA 3": 2.0, "BANCA RECUPERACAO": 2.0}
 
@@ -285,7 +285,7 @@ def converter_conta_para_brl(valor_conta, cliente=None):
 
 
 def calcular_entrada_principal_brl(saldo_conta=None, cliente=None):
-    """Usa 1% do saldo atual, com entrada mínima de R$ 2, em cada banca de sinal."""
+    """Usa 0,25% do saldo atual, com entrada mínima de R$ 2, em cada banca de sinal."""
     cliente = cliente or api or _cliente_conectando
     if saldo_conta is None:
         saldo_conta = ultimo_saldo_demo

@@ -19,7 +19,7 @@ from iq_option_client import IQOptionClient
 # VERSÃO
 # ============================================================
 
-VERSAO = "BASKARAIDO-IQ-PRACTICE-THREE-SIGNAL-BANKS-SHARED-RECOVERY-FIXED-TWO-GALES"
+VERSAO = "BASKARAIDO-IQ-PRACTICE-FIVE-INDEPENDENT-PROFIT-ROLLING-BANKS"
 
 app = Flask(__name__)
 
@@ -180,23 +180,24 @@ ENTRADA_MINIMA = 2.00
 MULTIPLICADOR_GALE = 2.0
 PERCENTUAL_ENTRADA_PRINCIPAL = env_float("ENTRADA_PERCENTUAL", 0.01, 0.0)
 MULTIPLICADORES_POR_GALES = {nivel: 2.0 for nivel in range(6)}
-MULTIPLICADORES_POR_BANCA = {"BANCA 1": 2.0}
+MULTIPLICADORES_POR_BANCA = {f"BANCA {i}": 2.0 for i in range(1, 6)}
 RECUPERACAO_ATE_WIN = False
-GALES_FIXOS = 0
+GALES_FIXOS = 2
 GALES_INICIAIS = 0
 GALES_MINIMOS = 0
-GALES_POR_CICLO = 0
-MAX_GALES = 5
+GALES_POR_CICLO = 2
+MAX_GALES = 2
 PERDAS_PARA_AUMENTAR_GALE = 2
 BOOTSTRAP_GALE_PROGRESS = env_int("BOOTSTRAP_GALE_PROGRESS", 0, 0, MAX_GALES)
 BOOTSTRAP_PERDAS_DESDE_GALE = env_int("BOOTSTRAP_PERDAS_DESDE_GALE", 0, 0, PERDAS_PARA_AUMENTAR_GALE - 1)
-STOP_WIN_PERCENTUAL = Decimal("0.05")
-RECUPERACAO_PERCENTUAL = 1.0
+STOP_WIN_PERCENTUAL = Decimal("0.00")
+STOP_WIN_BANCA_BRL = 100.00
+RECUPERACAO_PERCENTUAL = 0.0
 PRE_STOP_LOSS_BRL = Decimal("0.00")
 PRE_STOP_LOSS_PERCENTUAL = Decimal("0.30")
 PORTFOLIO_EXPIRY_GRACE_SECONDS = 300
-QTD_BANCAS = 1
-QTD_BANCAS_SINAL = 1
+QTD_BANCAS = 5
+QTD_BANCAS_SINAL = 5
 ENTRADA_BASE_BRL = 2.00
 EXPOSICAO_MAXIMA_SINAL_BRL = ENTRADA_BASE_BRL * sum(MULTIPLICADORES_POR_BANCA["BANCA 1"] ** nivel for nivel in range(MAX_GALES + 1))
 ENTRADA_COMPARTILHADA_INICIAL_BRL = 2.00
@@ -204,21 +205,11 @@ ENTRADA_PERCENTUAL = 0.01
 entrada_compartilhada_total_brl = ENTRADA_COMPARTILHADA_INICIAL_BRL
 entrada_base_atual_brl = ENTRADA_BASE_BRL
 entrada_compartilhada_inicializada = False
-divida_recuperacao_compartilhada_centavos = int(round(env_float(
-    "BOOTSTRAP_DIVIDA_RECUPERACAO_BRL", 0.0, 0.0
-) * 100))
-perdas_brutas_bancas_sinal_centavos = int(round(env_float(
-    "BOOTSTRAP_PERDAS_BRUTAS_BANCA1_BRL", 0.0, 0.0
-) * 100))
-resultado_liquido_recuperacao_centavos = int(round(env_float(
-    "BOOTSTRAP_RESULTADO_RECUPERACAO_BRL", 0.0, 0.0
-) * 100))
-_bootstrap_ultimo_loss_ativo = os.getenv("BOOTSTRAP_ULTIMO_LOSS_ATIVO", "").strip().upper()
-_bootstrap_ultimo_loss_direcao = os.getenv("BOOTSTRAP_ULTIMO_LOSS_DIRECAO", "").strip().lower()
-# Sinais que já produziram losses ainda pendentes; a recuperação evita repeti-los.
+divida_recuperacao_compartilhada_centavos = 0
+perdas_brutas_bancas_sinal_centavos = 0
+resultado_liquido_recuperacao_centavos = 0
+# A estratégia nova começa sem dívida nem sinais bloqueados por recuperação.
 sinais_perdedores_pendentes = set()
-if _bootstrap_ultimo_loss_ativo and _bootstrap_ultimo_loss_direcao in {"call", "put"}:
-    sinais_perdedores_pendentes.add((_bootstrap_ultimo_loss_ativo, _bootstrap_ultimo_loss_direcao))
 modo_recuperacao_compartilhada = False
 pre_stop_loss_pendente = None
 lucro_liquido_pareado_centavos = 0
@@ -286,21 +277,9 @@ def converter_conta_para_brl(valor_conta, cliente=None):
 
 
 def calcular_entrada_principal_brl(saldo_conta=None, cliente=None):
-    """Usa 1% do saldo atual, com entrada mínima de R$ 2."""
-    cliente = cliente or api or _cliente_conectando
-    if saldo_conta is None:
-        saldo_conta = ultimo_saldo_demo
-    if saldo_conta is None:
-        return float(ENTRADA_MINIMA)
-    try:
-        saldo_brl = Decimal(str(converter_conta_para_brl(saldo_conta, cliente)))
-        if not saldo_brl.is_finite() or saldo_brl < 0:
-            raise ValueError("saldo PRACTICE inválido")
-        percentual = saldo_brl * Decimal(str(PERCENTUAL_ENTRADA_PRINCIPAL))
-        valor = max(Decimal(str(ENTRADA_MINIMA)), percentual)
-        return float(valor.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-    except Exception:
-        return float(ENTRADA_MINIMA)
+    """A entrada inicial fixa desta estratégia é R$ 2 por banca."""
+    del saldo_conta, cliente
+    return float(ENTRADA_BASE_BRL)
 
 
 def obter_entrada_base_sem_recuperacao_brl(saldo=None, cliente=None):
@@ -312,12 +291,14 @@ def obter_parcela_divida_compartilhada_brl(banca=None):
 
 
 def obter_entrada_base_brl(saldo=None, cliente=None, banca=None):
-    if banca == BANCA_RECUPERACAO:
+    del saldo, cliente
+    if banca in estado_frentes:
         with estado_lock:
-            deficit = saldo_negativo_sessao_brl_locked()
-            if deficit > 0:
-                return max(ENTRADA_MINIMA_RECUPERACAO_BRL, deficit)
-    return calcular_entrada_principal_brl(saldo, cliente)
+            return max(ENTRADA_MINIMA, float(
+                estado_frentes[banca].get("entrada_proxima_brl", ENTRADA_BASE_BRL)
+            ))
+    return float(ENTRADA_BASE_BRL)
+
 
 def obter_entrada_compartilhada_base_brl(saldo=None, cliente=None):
     return calcular_entrada_principal_brl(saldo, cliente)
@@ -356,11 +337,11 @@ TIMEFRAMES = {
 # BANCAS
 # ============================================================
 
-BANCAS_SINAL = ["BANCA 1"]
+BANCAS_SINAL = [f"BANCA {i}" for i in range(1, 6)]
 BANCA_PRINCIPAL = BANCAS_SINAL[0]
-BANCA_RECUPERACAO = BANCA_PRINCIPAL
+BANCA_RECUPERACAO = None
 BANCAS = BANCAS_SINAL
-BANCAS_RECUPERACAO = [BANCA_PRINCIPAL]
+BANCAS_RECUPERACAO = []
 
 
 def direcao_inicial_banca(banca, direcao_sinal):
@@ -413,6 +394,7 @@ wins_base_janela_global = 0
 losses_base_janela_global = 0
 contador_entrada_lock = threading.Lock()
 resultado_global_centavos = 0
+pre_stop_loss_base_resultado_centavos = 0
 ultimo_saldo_demo = None
 saldo_inicial_demo = None
 saldo_referencia_stop_win = None
@@ -491,9 +473,9 @@ estado_frentes = {
         "entrada_atual": ENTRADA_MINIMA,
         "pair_id": None,
         "entrada_compartilhada_total_brl": ENTRADA_COMPARTILHADA_INICIAL_BRL,
-        "gale_atual": BOOTSTRAP_GALE_PROGRESS,
-        "gale_progression_level": BOOTSTRAP_GALE_PROGRESS,
-        "gales_reativos": BOOTSTRAP_GALE_PROGRESS,
+        "gale_atual": 0,
+        "gale_progression_level": GALES_FIXOS,
+        "gales_reativos": GALES_FIXOS,
 
         "prejuizo_acumulado": 0.0,
         "pre_stop_loss_count": 0,
@@ -506,6 +488,9 @@ estado_frentes = {
         "em_recuperacao": False,
         "ciclo_em_execucao": False,
         "resultado_liquido": 0.0,
+        "entrada_proxima_brl": ENTRADA_BASE_BRL,
+        "lucro_ciclo_stop_win_brl": 0.0,
+        "stop_win_count": 0,
         "envio_indeterminado": False,
     }
 
@@ -633,27 +618,8 @@ def _saldo_practice_sincrono(cliente, exigir_atual=True):
 
 
 def aplicar_stop_win_se_atingido():
-    global saldo_referencia_stop_win, perdas_desde_ultimo_gale
-    saldo = obter_saldo_atual()
-    if saldo is None:
-        return False
-    with estado_lock:
-        if saldo_referencia_stop_win is None:
-            saldo_referencia_stop_win = saldo_inicial_demo if saldo_inicial_demo is not None else saldo
-        referencia = float(saldo_referencia_stop_win)
-        limite = referencia * (1.0 + float(STOP_WIN_PERCENTUAL))
-        if saldo + 1e-9 < limite:
-            return False
-        saldo_referencia_stop_win = saldo
-        perdas_desde_ultimo_gale = 0
-        for dados in estado_frentes.values():
-            dados["gale_progression_level"] = 0
-            dados["gale_atual"] = 0
-            dados["gales_reativos"] = 0
-    log.info("STOP WIN 5%% ATINGIDO | saldo_base_anterior=%.2f | novo_saldo_base=%.2f | próxima_meta=%.2f",
-             referencia, saldo, saldo * (1.0 + float(STOP_WIN_PERCENTUAL)))
-    telegram(f"🏁 Stop win de 5% atingido. Gales zerados e operações continuam. Novo saldo de referência: {saldo:.2f} {getattr(api, 'currency', 'BRL')}.")
-    return True
+    """Stop win controlado de forma individual em finalizar_operacao_global."""
+    return False
 
 
 def conectar():
@@ -729,8 +695,8 @@ def conectar():
             entrada_compartilhada_total_brl = obter_entrada_compartilhada_base_brl(saldo, nova)
             entrada_compartilhada_inicializada = True
             log.info(
-                "ENTRADAS INICIAIS | bancas=%s | base_por_banca=R$ %.2f | gale_atual=G%s x%.1f",
-                QTD_BANCAS, entrada_compartilhada_total_brl, BOOTSTRAP_GALE_PROGRESS, MULTIPLICADOR_GALE,
+                "ENTRADAS INICIAIS | bancas=%s | base_por_banca=R$ %.2f | gales_fixos=%s x%.1f",
+                QTD_BANCAS, ENTRADA_BASE_BRL, GALES_FIXOS, MULTIPLICADOR_GALE,
             )
         entrada = obter_entrada_base(saldo)
         moeda = nova.currency
@@ -1904,38 +1870,26 @@ def registrar_loss(
 
 
 def atualizar_progressao_gale(banca, gales_da_sequencia, resultado, nivel_final):
-    """A cada duas sequências encerradas em LOSS, soma um gale."""
-    global perdas_desde_ultimo_gale
-    stop_loss_g5 = False
+    """Mantém dois gales fixos e reinicia a entrada após sequência LOSS."""
+    del gales_da_sequencia, nivel_final
     with estado_lock:
         dados = estado_frentes[banca]
-        atual = max(0, min(MAX_GALES, int(dados.get("gale_progression_level", 0))))
         if resultado == "loss":
-            if int(gales_da_sequencia) >= MAX_GALES and int(nivel_final) >= MAX_GALES:
-                atual = 0
-                perdas_desde_ultimo_gale = 0
-                stop_loss_g5 = True
-            else:
-                perdas_desde_ultimo_gale += 1
-                if perdas_desde_ultimo_gale >= PERDAS_PARA_AUMENTAR_GALE:
-                    atual = min(MAX_GALES, atual + 1)
-                    perdas_desde_ultimo_gale = 0
-        dados["gale_progression_level"] = atual
-        dados["gale_atual"] = atual
-        dados["gales_reativos"] = atual
+            dados["entrada_proxima_brl"] = ENTRADA_BASE_BRL
+        dados["gale_progression_level"] = 0
+        dados["gale_atual"] = 0
+        dados["gales_reativos"] = GALES_FIXOS
         dados["entrada_atual"] = converter_brl_para_conta(
-            entrada_por_banca_brl_locked(banca) or ENTRADA_BASE_BRL, api
+            float(dados.get("entrada_proxima_brl", ENTRADA_BASE_BRL)), api
         )
-    if stop_loss_g5:
-        log.warning("STOP LOSS G5 | banca=%s | sequência terminou em LOSS após alcançar G5; gales zerados, continuando", banca)
-        telegram(f"🛑 STOP LOSS G5 | {banca}\nSequência encerrada em LOSS após atingir G5. Gales zerados; o robô continua.")
-    elif resultado == "loss":
-        log.info("PROGRESSAO GALE | banca=%s | sequencia_loss=1 | perdas_ate_proximo_gale=%s | gale_atual=G%s",
-                 banca, perdas_desde_ultimo_gale, atual)
-    return atual
+    return GALES_FIXOS
+
+
 def gales_configurados_banca_locked(banca):
-    """Retorna a progressão atual entre G0 e G5."""
-    return max(0, min(MAX_GALES, int(estado_frentes[banca].get("gale_progression_level", 0))))
+    del banca
+    return GALES_FIXOS
+
+
 def multiplicador_por_banca(banca):
     return float(MULTIPLICADORES_POR_BANCA.get(banca, MULTIPLICADOR_GALE))
 
@@ -2002,25 +1956,24 @@ def percentual_lucro_atual_locked():
 
 
 def quantidade_bancas_sinal_por_faixa_locked():
-    """Retorna a única banca independente de sinal."""
+    """Quantidade fixa de bancas independentes."""
     return len(BANCAS_SINAL)
 
 
 def saldo_negativo_sessao_brl_locked():
-    """Retorna a dívida acumulada da única banca."""
-    return max(0, int(divida_recuperacao_compartilhada_centavos)) / 100
+    """Esta estratégia não tem recuperação nem dívida compartilhada."""
+    return 0.0
 
 
 def entrada_por_banca_brl_locked(banca):
-    deficit = saldo_negativo_sessao_brl_locked()
-    if banca == BANCA_RECUPERACAO and deficit > 0:
-        return max(ENTRADA_MINIMA_RECUPERACAO_BRL, deficit)
-    return calcular_entrada_principal_brl(ultimo_saldo_demo, api)
+    dados = estado_frentes[banca]
+    return max(ENTRADA_MINIMA, float(
+        dados.get("entrada_proxima_brl", ENTRADA_BASE_BRL)
+    ))
 
 
 def recuperacao_compartilhada_por_banca_locked():
-    deficit = saldo_negativo_sessao_brl_locked()
-    return {banca: deficit if banca == BANCA_RECUPERACAO else 0.0 for banca in BANCAS}
+    return {banca: 0.0 for banca in BANCAS}
 
 
 def _banca_ocupada_locked(banca):
@@ -2039,11 +1992,8 @@ def bancas_recuperacao_ocupadas_locked():
 
 def atualizar_modo_recuperacao_locked():
     global modo_recuperacao_compartilhada
-    deficit = saldo_negativo_sessao_brl_locked()
-    modo_recuperacao_compartilhada = deficit > 0
+    modo_recuperacao_compartilhada = False
     recuperacoes_em_curso.clear()
-    if deficit > 0:
-        recuperacoes_em_curso.add(BANCA_RECUPERACAO)
 
 
 def bancas_ativas_locked():
@@ -2095,23 +2045,7 @@ def calcular_alvo_recuperacao(prejuizo):
 
 
 def calcular_entrada_recuperacao(perda_anterior, payout_liquido, saldo=None, lucro_alvo=None):
-    """Calcula a stake para cobrir o déficit alocado e atingir a meta líquida da banca."""
-    perda = Decimal(str(perda_anterior))
-    payout = Decimal(str(payout_liquido))
-    lucro_padrao = obter_meta_lucro_conta()
-    if lucro_padrao <= 0:
-        lucro_padrao = obter_entrada_base(saldo)
-    lucro = Decimal(str(lucro_padrao if lucro_alvo is None else lucro_alvo))
-    if (not perda.is_finite() or not payout.is_finite() or payout <= 0
-            or not lucro.is_finite() or lucro <= 0):
-        raise ValueError("Perda, alvo ou payout de recuperação inválido")
-    perda = max(Decimal("0"), perda)
-    alvo_liquido = (
-        lucro + perda * Decimal(str(RECUPERACAO_PERCENTUAL))
-    )
-    entrada = (alvo_liquido / payout).quantize(
-        Decimal("0.01"), rounding=ROUND_UP)
-    return float(entrada)
+    raise RuntimeError("Recuperação desativada nesta estratégia.")
 
 
 def obter_limite_pre_stop_loss_conta(saldo=None):
@@ -2153,8 +2087,9 @@ def pre_stop_loss_atingido(perda_confirmada, proxima_entrada=0.0, saldo=None):
     return perda_centavos >= limite_centavos or perda_centavos + proxima_centavos > limite_centavos
 
 def reiniciar_gestao_banca_apos_pre_stop(banca, perda_operacao):
-    """Reinicia o ciclo da banca após o pré-stop e zera a dívida de recuperação."""
+    """Reinicia as cinco entradas após o pré-stop global."""
     global pre_stop_loss_pendente, divida_recuperacao_compartilhada_centavos
+    global pre_stop_loss_base_resultado_centavos
     global perdas_brutas_bancas_sinal_centavos, resultado_liquido_recuperacao_centavos
     global sinais_perdedores_pendentes
     with estado_lock:
@@ -2168,11 +2103,14 @@ def reiniciar_gestao_banca_apos_pre_stop(banca, perda_operacao):
             dados["prejuizo_acumulado"] = 0.0
             dados["recuperacao_pendente"] = 0.0
             dados["em_recuperacao"] = False
-            dados["gale_progression_level"] = GALES_INICIAIS
-            dados["gale_atual"] = GALES_INICIAIS
-            dados["gales_reativos"] = GALES_INICIAIS
+            dados["gale_progression_level"] = GALES_FIXOS
+            dados["gale_atual"] = 0
+            dados["gales_reativos"] = GALES_FIXOS
             dados["entradas_recuperacao_restantes"] = 0
             dados["recuperacao_estendida"] = False
+            dados["entrada_proxima_brl"] = ENTRADA_BASE_BRL
+            dados["lucro_ciclo_stop_win_brl"] = 0.0
+        pre_stop_loss_base_resultado_centavos = resultado_global_centavos
         divida_recuperacao_compartilhada_centavos = 0
         perdas_brutas_bancas_sinal_centavos = 0
         resultado_liquido_recuperacao_centavos = 0
@@ -2197,18 +2135,16 @@ def reiniciar_gestao_banca_apos_pre_stop(banca, perda_operacao):
     return True
 
 def prejuizo_global_conta_centavos_locked():
-    """Soma a dívida realizada e losses líquidos das sequências ainda abertas."""
-    try:
-        realizado = em_centavos(converter_brl_para_conta(
-            saldo_negativo_sessao_brl_locked(), api
-        ))
-    except Exception:
-        realizado = 0
+    """Calcula a queda líquida da estratégia desde o último reset do pré-stop."""
+    resultado_desde_base = (
+        int(resultado_global_centavos) - int(pre_stop_loss_base_resultado_centavos)
+    )
+    realizado = max(0, -resultado_desde_base)
     em_aberto = sum(
         max(0, -int(contexto.get("resultado_centavos", 0)))
         for contexto in operacoes_ativas.values()
     )
-    return max(0, realizado) + em_aberto
+    return realizado + em_aberto
 
 
 def processar_pre_stop_loss(banca, ativo):
@@ -2244,7 +2180,7 @@ def verificar_pre_stop_loss():
             perda_centavos = prejuizo_global_conta_centavos_locked()
             if not pre_stop_loss_atingido(perda_centavos / 100, 0.0, ultimo_saldo_demo):
                 return False
-            banca = BANCA_RECUPERACAO if saldo_negativo_sessao_brl_locked() > 0 else BANCA_PRINCIPAL
+            banca = BANCA_PRINCIPAL
             pendente = {
                 "banca": banca,
                 "ativo": estado_frentes[banca].get("ativo") or "PRE-STOP",
@@ -2257,80 +2193,108 @@ def verificar_pre_stop_loss():
 def snapshot_gestao_global():
     with estado_lock:
         assertividade_filtros = snapshot_filtros()
-        deficit_brl = saldo_negativo_sessao_brl_locked()
-        entrada_principal_brl = calcular_entrada_principal_brl(ultimo_saldo_demo, api)
-        entrada_efetiva_brl = max(ENTRADA_MINIMA, deficit_brl) if deficit_brl > 0 else entrada_principal_brl
-        gale_atual = gales_configurados_banca_locked(BANCA_PRINCIPAL)
+        entradas_brl = {
+            banca: entrada_por_banca_brl_locked(banca)
+            for banca in BANCAS_SINAL
+        }
+        entradas_por_gale = {
+            banca: {
+                nivel: round(entradas_brl[banca] * multiplicador_por_banca(banca) ** nivel, 2)
+                for nivel in range(GALES_FIXOS + 1)
+            }
+            for banca in BANCAS_SINAL
+        }
+        lucro_ciclo_por_banca = {
+            banca: round(float(estado_frentes[banca].get("lucro_ciclo_stop_win_brl", 0.0)), 2)
+            for banca in BANCAS_SINAL
+        }
+        lucro_liquido_por_banca = {
+            banca: round(float(estado_frentes[banca].get("resultado_liquido", 0.0)), 2)
+            for banca in BANCAS_SINAL
+        }
+        assertividade_por_banca = {
+            banca: taxa_banca_real(banca) for banca in BANCAS_SINAL
+        }
+        gales_por_banca = {banca: GALES_FIXOS for banca in BANCAS_SINAL}
+        direcao_por_banca = {
+            banca: estado_frentes[banca].get("direcao") or "aguardando sinal"
+            for banca in BANCAS_SINAL
+        }
+        entrada_principal_brl = entradas_brl[BANCA_PRINCIPAL]
         multiplicador = MULTIPLICADORES_POR_BANCA[BANCA_PRINCIPAL]
-        exposicao_maxima = entrada_efetiva_brl * sum(multiplicador ** nivel for nivel in range(gale_atual + 1))
-        referencia_stop_win = saldo_referencia_stop_win if saldo_referencia_stop_win is not None else saldo_inicial_demo
-        alvo_stop_win_brl = float(referencia_stop_win or 0) * float(STOP_WIN_PERCENTUAL)
-        entradas_brl = {BANCA_PRINCIPAL: entrada_efetiva_brl}
+        exposicao_por_banca = {
+            banca: sum(entradas_por_gale[banca].values())
+            for banca in BANCAS_SINAL
+        }
+        exposicao_maxima = max(exposicao_por_banca.values(), default=0.0)
+        saldo_referencia = saldo_referencia_stop_win or saldo_inicial_demo
         return {
-            "entrada_base": converter_brl_para_conta(entrada_efetiva_brl, api),
-            "entrada_total_compartilhada_brl": entrada_efetiva_brl,
+            "entrada_base": converter_brl_para_conta(entrada_principal_brl, api),
+            "entrada_total_compartilhada_brl": sum(entradas_brl.values()),
             "exposicao_maxima_sinal_brl": exposicao_maxima,
-            "saldo_minimo_para_entradas_iniciais_brl": entrada_efetiva_brl,
-            "saldo_minimo_para_sequencia_completa_brl": exposicao_maxima,
-            "entrada_por_banca_brl": entrada_efetiva_brl,
+            "saldo_minimo_para_entradas_iniciais_brl": sum(entradas_brl.values()),
+            "saldo_minimo_para_sequencia_completa_brl": sum(exposicao_por_banca.values()),
+            "entrada_por_banca_brl": entrada_principal_brl,
             "entradas_por_banca_brl": entradas_brl,
             "entrada_base_usd": None,
-            "entrada_base_brl": entrada_principal_brl,
+            "entrada_base_brl": ENTRADA_BASE_BRL,
             "entrada_minima_brl": ENTRADA_MINIMA,
             "entrada_minima_principal_brl": ENTRADA_MINIMA,
             "moeda_entrada": getattr(api, "currency", "BRL"),
-            "entrada_percentual": PERCENTUAL_ENTRADA_PRINCIPAL * 100,
-            "entrada_percentual_principal": PERCENTUAL_ENTRADA_PRINCIPAL * 100,
-            "meta_lucro_brl": META_LUCRO_BRL,
-            "stop_win_brl": alvo_stop_win_brl,
-            "stop_win_conta": converter_brl_para_conta(alvo_stop_win_brl, api) if referencia_stop_win is not None else 0.0,
-            "regra_stop_win": "Alvo de 5% sobre o saldo do início da sessão; ao atingir, zera os gales e renova o alvo sobre o saldo atual.",
-            "saldo_referencia_stop_win": referencia_stop_win,
+            "entrada_percentual": 0.0,
+            "entrada_percentual_principal": 0.0,
+            "meta_lucro_brl": STOP_WIN_BANCA_BRL,
+            "stop_win_brl": STOP_WIN_BANCA_BRL,
+            "stop_win_conta": converter_brl_para_conta(STOP_WIN_BANCA_BRL, api),
+            "stop_win_por_banca_brl": {banca: STOP_WIN_BANCA_BRL for banca in BANCAS_SINAL},
+            "lucro_ciclo_por_banca_brl": lucro_ciclo_por_banca,
+            "regra_stop_win": "Cada banca tem stop win próprio de R$ 100 líquidos; ao atingir, zera seu ciclo, volta à entrada de R$ 2 e continua.",
+            "saldo_referencia_stop_win": saldo_referencia,
             "lucro_liquido_sessao_brl": lucro_liquido_pareado_centavos / 100,
             "stop_win_pareado_pendente": False,
             "lucro_liquido_global": resultado_global_centavos / 100,
             "resultado_liquido_global": resultado_global_centavos / 100,
-            "prejuizo_global": deficit_brl,
-            "prejuizo_neto_por_banca": {BANCA_PRINCIPAL: estado_frentes[BANCA_PRINCIPAL]["prejuizo_acumulado"]},
-            "perdas_brutas_banca1_brl": perdas_brutas_bancas_sinal_centavos / 100,
-            "perdas_brutas_bancas_sinal_brl": perdas_brutas_bancas_sinal_centavos / 100,
-            "resultado_liquido_recuperacao_brl": resultado_liquido_recuperacao_centavos / 100,
-            "recuperacao_pendente_global": deficit_brl,
-            "divida_recuperacao_compartilhada_brl": deficit_brl,
-            "modo_recuperacao_compartilhada": deficit_brl > 0,
-            "limiar_ativacao_recuperacao_brl": 0.01,
-            "recuperacao_pendente_por_banca": {BANCA_PRINCIPAL: deficit_brl},
-            "recuperacoes_em_curso": [BANCA_PRINCIPAL] if deficit_brl > 0 else [],
+            "prejuizo_global": 0.0,
+            "prejuizo_neto_por_banca": lucro_liquido_por_banca,
+            "perdas_brutas_banca1_brl": 0.0,
+            "perdas_brutas_bancas_sinal_brl": 0.0,
+            "resultado_liquido_recuperacao_brl": 0.0,
+            "recuperacao_pendente_global": 0.0,
+            "divida_recuperacao_compartilhada_brl": 0.0,
+            "modo_recuperacao_compartilhada": False,
+            "limiar_ativacao_recuperacao_brl": 0.0,
+            "recuperacao_pendente_por_banca": {banca: 0.0 for banca in BANCAS_SINAL},
+            "recuperacoes_em_curso": [],
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "Uma banca começa em G0; a cada 2 sequências encerradas em LOSS soma 1 gale até G5; WIN não reduz gales. Um LOSS no G5 zera a progressão e continua.",
+            "regra_gales": "Cada banca usa sempre a entrada atual, mais dois gales fixos em x2; uma sequência que termina em LOSS volta a R$ 2.",
             "gales_sem_limite": False,
-            "max_gales_por_banca": {BANCA_PRINCIPAL: MAX_GALES},
+            "max_gales_por_banca": {banca: GALES_FIXOS for banca in BANCAS_SINAL},
             "multiplicador_gale": multiplicador,
             "multiplicadores_por_banca": MULTIPLICADORES_POR_BANCA,
-            "direcao_por_banca": {BANCA_PRINCIPAL: "direção do sinal selecionado"},
+            "direcao_por_banca": direcao_por_banca,
             "recuperacao_por_dobra": False,
             "recuperacao_compartilhada": False,
-            "recuperacao_percentual": 100.0,
+            "recuperacao_percentual": 0.0,
             "pre_stop_loss_brl": obter_limite_pre_stop_loss_brl(ultimo_saldo_demo),
             "assertividade_global": taxa_global_janela_real(),
             "wins_ciclo_assertividade": placar_global_janela_real()[0],
             "losses_ciclo_assertividade": placar_global_janela_real()[1],
             "sinais_encerrados_no_ciclo_assertividade": sinais_fechados_janela_global,
             "limite_reset_assertividade_global": 100,
-            "gales_proximos": gale_atual,
-            "assertividade_por_banca": {BANCA_PRINCIPAL: taxa_banca_real(BANCA_PRINCIPAL)},
-            "gales_por_banca": {BANCA_PRINCIPAL: gale_atual},
-            "gale_atual_por_banca": {BANCA_PRINCIPAL: gale_atual},
-            "prejuizo_por_banca": {BANCA_PRINCIPAL: deficit_brl},
-            "sequencia_gales": list(range(gale_atual + 1)),
-            "entradas_por_gale": {n: round(entrada_efetiva_brl * multiplicador ** n, 2) for n in range(gale_atual + 1)},
-            "entradas_por_gale_por_banca": {BANCA_PRINCIPAL: {n: round(entrada_efetiva_brl * multiplicador ** n, 2) for n in range(gale_atual + 1)}},
-            "quantidade_bancas": 1,
-            "quantidade_bancas_sinal_ativas": 1,
+            "gales_proximos": GALES_FIXOS,
+            "assertividade_por_banca": assertividade_por_banca,
+            "gales_por_banca": gales_por_banca,
+            "gale_atual_por_banca": {banca: GALES_FIXOS for banca in BANCAS_SINAL},
+            "prejuizo_por_banca": {banca: 0.0 for banca in BANCAS_SINAL},
+            "sequencia_gales": list(range(GALES_FIXOS + 1)),
+            "entradas_por_gale": entradas_por_gale[BANCA_PRINCIPAL],
+            "entradas_por_gale_por_banca": entradas_por_gale,
+            "quantidade_bancas": len(BANCAS_SINAL),
+            "quantidade_bancas_sinal_ativas": len(BANCAS_SINAL),
             "faixa_lucro_percentual_atual": round(percentual_lucro_atual_locked() * 100, 2),
-            "faixas_bancas": "Uma banca opera os sinais e executa a recuperação de 100% da dívida acumulada na operação seguinte.",
-            "bancas_sinal_ativas": [BANCA_PRINCIPAL],
+            "faixas_bancas": "Cinco bancas independentes, cada uma com lucro, entrada, gales e stop win próprios.",
+            "bancas_sinal_ativas": list(BANCAS_SINAL),
             "filtros_sinais": assertividade_filtros["filtros"],
             "filtro_lider": assertividade_filtros["filtro_lider"],
             "assertividade_filtro_lider": assertividade_filtros["assertividade_lider"],
@@ -2338,17 +2302,19 @@ def snapshot_gestao_global():
             "pre_stop_loss_conta": obter_limite_pre_stop_loss_conta(ultimo_saldo_demo),
             "pre_stop_loss_percentual": float(PRE_STOP_LOSS_PERCENTUAL * 100),
             "pre_stop_loss_tipo": "percentual_saldo_atual",
-            "regra_pre_stop_loss": "Pré-stop em 30% do saldo atual. Bloqueia novas entradas se as perdas acumuladas mais a próxima entrada ultrapassarem o limite; após encerrar operações abertas, zera a dívida e os gales e continua operando.",
-            "multiplicadores_por_gales": {str(n): multiplicador for n in range(MAX_GALES + 1)},
+            "regra_pre_stop_loss": "Pré-stop em 30% do saldo atual. Bloqueia novas entradas se as perdas líquidas acumuladas mais a próxima entrada ultrapassarem o limite; após encerrar operações abertas, reinicia as cinco entradas em R$ 2 e zera os ciclos.",
+            "multiplicadores_por_gales": {str(n): multiplicador for n in range(GALES_FIXOS + 1)},
             "envio_indeterminado": dict(next(iter(envios_indeterminados.values())) if envios_indeterminados else {}) or None,
             "envios_indeterminados": [dict(item) for item in envios_indeterminados.values()],
             "envios_indeterminados_count": len(envios_indeterminados),
             "ordens_pendentes": len(ordens_pendentes),
-            "ciclos": "A mesma banca usa 100% da dívida acumulada na operação seguinte a um loss.",
-            "regra_recuperacao": "A próxima operação da mesma banca usa 100% da dívida acumulada, mínimo R$ 2; ganhos abatem a dívida e losses aumentam a dívida. Multiplicador x2.",
+            "ciclos": "Cada banca reinveste o valor da entrada anterior mais o lucro líquido da sequência vencedora; uma sequência LOSS reinicia em R$ 2.",
+            "regra_recuperacao": "Recuperação desativada.",
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
         }
+
+
 def marcar_envio_indeterminado(banca, ativo, nivel, valor, motivo):
     """Isola a banca e o ativo até confirmar se a ordem foi aceita."""
     with estado_lock:
@@ -2429,7 +2395,7 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
                 contexto = {
                     "posicao": 0,
                     "numero": estado_frentes[banca]["ciclo_gestao"] + 1,
-                    "gales": int(estado_frentes[banca]["gale_progression_level"]),
+                    "gales": GALES_FIXOS,
                     "assertividade_banca": assertividade_atual,
                     "base": base_para_entrada,
                     "entrada": base_para_entrada,
@@ -2638,10 +2604,11 @@ def registrar_resultado_entrada_compartilhada(pair_id, banca, resultado_centavos
         pares_compartilhados.pop(pair_id, None)
 
 def finalizar_operacao_global(banca):
-    """Fecha a operação e atualiza o P&L individual e global."""
+    """Fecha a sequência, atualiza o lucro da banca e reinveste o lucro líquido."""
     global resultado_global_centavos, vitorias_progressao, perdas_progressao
     global perdas_brutas_bancas_sinal_centavos, resultado_liquido_recuperacao_centavos
     global divida_recuperacao_compartilhada_centavos, sinais_perdedores_pendentes
+    stop_win_banca_atingido = False
     with estado_lock:
         contexto = operacoes_ativas.get(banca)
         if contexto is None or estado_frentes[banca]["envio_indeterminado"] or any(o["banca"] == banca for o in ordens_pendentes.values()):
@@ -2651,20 +2618,34 @@ def finalizar_operacao_global(banca):
             operacoes_concluidas.add(contexto["primeira_ordem"])
             dados = estado_frentes[banca]
             resultado_operacao = contexto["resultado_centavos"]
-            if bool(contexto.get("modo_recuperacao")):
-                try:
-                    resultado_recuperacao_brl_centavos = em_centavos(
-                        converter_conta_para_brl(resultado_operacao / 100.0, api)
-                    )
-                    resultado_liquido_recuperacao_centavos += resultado_recuperacao_brl_centavos
-                    # Lucros quitam a dívida atual; losses da recuperação a aumentam.
-                    divida_recuperacao_compartilhada_centavos = max(
-                        0,
-                        int(divida_recuperacao_compartilhada_centavos)
-                        - resultado_recuperacao_brl_centavos,
-                    )
-                except Exception as erro:
-                    log.error("RESULTADO RECUPERACAO SEM CONVERSAO | tipo=%s", type(erro).__name__)
+            try:
+                resultado_operacao_brl_centavos = em_centavos(
+                    converter_conta_para_brl(resultado_operacao / 100.0, api)
+                )
+            except Exception as erro:
+                log.error("RESULTADO DA BANCA SEM CONVERSAO | banca=%s | tipo=%s", banca, type(erro).__name__)
+                resultado_operacao_brl_centavos = resultado_operacao
+            entrada_anterior_brl = float(contexto.get("entrada_brl", ENTRADA_BASE_BRL))
+            if resultado_operacao > 0:
+                dados["entrada_proxima_brl"] = round(
+                    max(ENTRADA_BASE_BRL, entrada_anterior_brl + resultado_operacao_brl_centavos / 100),
+                    2,
+                )
+            elif resultado_operacao < 0:
+                dados["entrada_proxima_brl"] = ENTRADA_BASE_BRL
+            dados["lucro_ciclo_stop_win_brl"] = round(
+                float(dados.get("lucro_ciclo_stop_win_brl", 0.0))
+                + resultado_operacao_brl_centavos / 100,
+                2,
+            )
+            if dados["lucro_ciclo_stop_win_brl"] >= STOP_WIN_BANCA_BRL:
+                dados["lucro_ciclo_stop_win_brl"] = 0.0
+                dados["entrada_proxima_brl"] = ENTRADA_BASE_BRL
+                dados["stop_win_count"] = int(dados.get("stop_win_count", 0)) + 1
+                stop_win_banca_atingido = True
+            dados["entrada_atual"] = converter_brl_para_conta(
+                dados["entrada_proxima_brl"], api
+            )
             if resultado_operacao > 0:
                 registrar_win(banca, int(contexto.get("ultimo_nivel", 0)))
                 vitorias_progressao += 1
@@ -2673,27 +2654,8 @@ def finalizar_operacao_global(banca):
                 registrar_loss(banca)
                 perdas_progressao += 1
                 pass  # gale progress is updated for each individual contract
-                if not bool(contexto.get("modo_recuperacao")) and banca in BANCAS_SINAL:
-                    sinais_perdedores_pendentes.add((
-                        str(contexto.get("ativo") or dados.get("ativo") or "").strip().upper(),
-                        str(dados.get("direcao") or "").strip().lower(),
-                    ))
-                    try:
-                        perda_sinal_brl_centavos = em_centavos(
-                            converter_conta_para_brl(abs(resultado_operacao) / 100.0, api)
-                        )
-                        perdas_brutas_bancas_sinal_centavos += perda_sinal_brl_centavos
-                        # Loss bruto de qualquer uma das três bancas compõe a dívida.
-                        divida_recuperacao_compartilhada_centavos += perda_sinal_brl_centavos
-                    except Exception as erro:
-                        log.error("LOSS BRUTO BANCA DE SINAL SEM CONVERSAO | banca=%s | tipo=%s", banca, type(erro).__name__)
-                elif bool(contexto.get("modo_recuperacao")):
-                    sinais_perdedores_pendentes.add((
-                        str(contexto.get("ativo") or dados.get("ativo") or "").strip().upper(),
-                        str(dados.get("direcao") or "").strip().lower(),
-                    ))
-            if bool(contexto.get("modo_recuperacao")) and divida_recuperacao_compartilhada_centavos <= 0:
-                sinais_perdedores_pendentes.clear()
+                pass  # As bancas não compartilham losses nem bloqueios de sinal.
+            sinais_perdedores_pendentes.clear()
             local = em_centavos(dados["resultado_liquido"]) + resultado_operacao
             dados["resultado_liquido"] = local / 100
             dados["prejuizo_acumulado"] = max(0, -local) / 100
@@ -2742,11 +2704,17 @@ def finalizar_operacao_global(banca):
             recuperacoes_em_curso.add(banca)
         else:
             recuperacoes_em_curso.discard(banca)
-        log.info("OPERACAO CONCILIADA | banca=%s | primeira_ordem=%s | resultado_liquido_operacao=%.2f | resultado_liquido_banca=%.2f | recuperacao_pendente=%.2f | recuperacao_total_bancas=%.2f",
+        log.info("OPERACAO CONCILIADA | banca=%s | primeira_ordem=%s | resultado_liquido_operacao=%.2f | resultado_liquido_banca=%.2f | proxima_entrada_brl=%.2f | lucro_ciclo_stop_win=%.2f | stop_win_banca_atingido=%s",
                  banca, contexto["primeira_ordem"], contexto["resultado_centavos"] / 100,
                  estado_frentes[banca]["resultado_liquido"],
-                 estado_frentes[banca]["recuperacao_pendente"], prejuizo_global_atual())
+                 estado_frentes[banca]["entrada_proxima_brl"],
+                 estado_frentes[banca]["lucro_ciclo_stop_win_brl"],
+                 stop_win_banca_atingido)
         resultado_gestao = snapshot_gestao_global()
+    if stop_win_banca_atingido:
+        log.info("STOP WIN INDIVIDUAL | banca=%s | alvo=R$ %.2f | entrada_reiniciada=R$ %.2f | continua=true",
+                 banca, STOP_WIN_BANCA_BRL, ENTRADA_BASE_BRL)
+        telegram(f"🏁 STOP WIN | {banca} atingiu R$ {STOP_WIN_BANCA_BRL:.2f} líquidos. Ciclo reiniciado com entrada de R$ {ENTRADA_BASE_BRL:.2f}; a banca continua operando.")
     return resultado_gestao
 
 
@@ -2802,7 +2770,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao, filtro=Non
         gales = int(contexto.get("gales", GALES_INICIAIS))
         log.info(
             "GESTAO | banca=%s | operação=%s | entrada_base=R$ %.2f | gales_na_sequencia=%s | "
-            "multiplicador=x%.1f | gales configurados pela contagem de LOSS | conta=PRACTICE",
+            "multiplicador=x%.1f | dois gales fixos x2 | conta=PRACTICE",
             banca, contexto["numero"], float(contexto["entrada_brl"]),
             gales, float(contexto.get("multiplicador", multiplicador_por_banca(banca))),
         )
@@ -2834,10 +2802,10 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao, filtro=Non
             f"📈 Análise M{timeframe_analise} / Digital M{expiracao}\n"
             f"🔥 Filtro: {filtro or 'N/A'} | acerto observado: {score}%\n"
             f"💵 Entrada inicial: R$ {contexto['entrada_brl']:.2f}\n"
-            f"🔄 Até {gales} gales x{contexto.get('multiplicador', multiplicador_por_banca(banca)):.0f} nesta sequência (G0–G5)\n"
+            f"🔄 Entrada + {gales} gales x{contexto.get('multiplicador', multiplicador_por_banca(banca)):.0f}\n"
             "🔁 Os gales mantêm a direção do sinal real.\n"
-            f"📊 Recuperação alocada: R$ {contexto.get('prejuizo_alocado', 0.0):.2f}.\n"
-            "🛡 Stop loss: LOSS no G5 zera os gales e continua; stop win 5% renova o alvo e zera gales.\n"
+            "📊 Após WIN, a próxima entrada será a entrada anterior + lucro líquido; sequência LOSS retorna a R$ 2.\n"
+            "🏁 Stop win individual de R$ 100; ciclo reinicia em R$ 2 e continua.\n"
             "⏳ Aguardar o vencimento do contrato. IQ Option PRACTICE"
         )
 
@@ -2888,7 +2856,6 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao, filtro=Non
                 pair_id, banca, resultado_sinal_centavos
             )
             finalizar_operacao_global(banca)
-            aplicar_stop_win_se_atingido()
             estado = estado_frentes[banca]["gale_progression_level"]
             telegram(
                 f"🤖 IQ Option PRACTICE | {'✅ WIN' if resultado_sinal == 'win' else '❌ LOSS' if resultado_sinal == 'loss' else '➖ EMPATE'}\n"
@@ -2923,9 +2890,8 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao, filtro=Non
 
 
 def reservar_bancas_sinais(ativo, candidatos, timeframe, expiracao):
-    """Reserva o próximo sinal para a única banca, incluindo dívida se houver."""
+    """Atribui um sinal a uma banca livre, com estado e entrada independentes."""
     global entrada_compartilhada_total_brl, entrada_base_atual_brl
-    global divida_recuperacao_compartilhada_centavos, modo_recuperacao_compartilhada
     ativo = str(ativo).strip().upper()
     candidatos_validos = []
     filtros_usados = set()
@@ -2938,28 +2904,36 @@ def reservar_bancas_sinais(ativo, candidatos, timeframe, expiracao):
             continue
         filtros_usados.add(filtro)
         candidatos_validos.append(dict(candidato))
-    candidatos_validos.sort(key=lambda item: (-float(item.get("assertividade_filtro", 0)), item["filtro"]))
+    candidatos_validos.sort(
+        key=lambda item: (-float(item.get("assertividade_filtro", 0)), item["filtro"])
+    )
     if not ativo or not candidatos_validos:
         return {}
     try:
         saldo_conta = float(obter_saldo_atual())
         if not math.isfinite(saldo_conta) or saldo_conta < 0:
             raise ValueError("saldo inválido")
-        entrada_principal_brl = calcular_entrada_principal_brl(saldo_conta, api)
         minimo_conta = converter_brl_para_conta(ENTRADA_MINIMA, api)
     except Exception:
         log.info("SINAL ADIADO | motivo=saldo_ou_conversao_indisponivel")
         return {}
-    banca = BANCA_PRINCIPAL
-    reservas = {}
+
+    banca = None
+    candidato = candidatos_validos[0]
+    bloqueio_pre_stop = False
+    perda_atual_centavos = 0
+    entrada_brl = ENTRADA_BASE_BRL
+    stake_conta = minimo_conta
     with estado_lock:
-        atualizar_modo_recuperacao_locked()
-        if pre_stop_loss_pendente is not None or ativo in ativos_em_uso or _banca_ocupada_locked(banca):
+        if pre_stop_loss_pendente is not None or ativo in ativos_em_uso:
             return {}
-        deficit_brl = saldo_negativo_sessao_brl_locked()
-        candidato = candidatos_validos[0]
-        modo = "recuperacao_apos_loss" if deficit_brl > 0 else "sinal_independente"
-        entrada_brl = max(ENTRADA_MINIMA, deficit_brl) if deficit_brl > 0 else entrada_principal_brl
+        banca = next(
+            (nome for nome in BANCAS_SINAL if not _banca_ocupada_locked(nome)),
+            None,
+        )
+        if banca is None:
+            return {}
+        entrada_brl = entrada_por_banca_brl_locked(banca)
         try:
             stake_conta = converter_brl_para_conta(entrada_brl, api)
         except Exception:
@@ -2967,33 +2941,63 @@ def reservar_bancas_sinais(ativo, candidatos, timeframe, expiracao):
             return {}
         comprometido = sum(float(v) for v in reservas_pendentes.values())
         disponivel = max(0.0, saldo_conta - comprometido)
-        if stake_conta > disponivel + 1e-9 or stake_conta + 1e-9 < minimo_conta:
-            log.warning("SINAL ADIADO | motivo=saldo_insuficiente | entrada_brl=%.2f | disponivel_conta=%.2f", entrada_brl, disponivel)
-            return {}
-        pair_id = f"{time.monotonic_ns()}:{ativo}:{banca}"
-        entrada_compartilhada_total_brl = entrada_brl
-        entrada_base_atual_brl = entrada_principal_brl
-        pares_compartilhados[pair_id] = {
-            "membros": [banca], "entrada_total_brl": entrada_brl,
-            "entradas_por_banca": {banca: entrada_brl},
-            "prejuizo_por_banca": {banca: deficit_brl}, "modo": modo,
-            "filtro_por_banca": {banca: candidato.get("filtro")},
-            "resultados": {}, "pre_stop_reiniciar": False,
-        }
-        dados = estado_frentes[banca]
-        dados.update(
-            ocupada=True, ativo=ativo, direcao=candidato["direcao"],
-            score=candidato["score"], filtro=candidato.get("filtro"),
-            timeframe=timeframe, expiracao=expiracao, pair_id=pair_id,
-            entrada_compartilhada_total_brl=entrada_brl,
-            entrada_atual=stake_conta, recuperacao_pendente=deficit_brl,
-            em_recuperacao=(deficit_brl > 0),
+        perda_atual_centavos = prejuizo_global_conta_centavos_locked()
+        bloqueio_pre_stop = pre_stop_loss_atingido(
+            perda_atual_centavos / 100, stake_conta, saldo_conta
         )
-        reservas[banca] = dict(candidato)
-        ativos_em_uso.add(ativo)
-        log.info("BANCA RESERVADA | modo=%s | ativo=%s | entrada_brl=%.2f | divida_recuperacao=%.2f",
-                 modo, ativo, entrada_brl, deficit_brl)
-    return reservas
+        if not bloqueio_pre_stop and (
+            stake_conta > disponivel + 1e-9
+            or stake_conta + 1e-9 < minimo_conta
+        ):
+            log.warning(
+                "SINAL ADIADO | motivo=saldo_insuficiente | banca=%s | entrada_brl=%.2f | disponivel_conta=%.2f",
+                banca, entrada_brl, disponivel,
+            )
+            return {}
+        if not bloqueio_pre_stop:
+            pair_id = f"{time.monotonic_ns()}:{ativo}:{banca}"
+            entrada_compartilhada_total_brl = entrada_brl
+            entrada_base_atual_brl = entrada_brl
+            pares_compartilhados[pair_id] = {
+                "membros": [banca],
+                "entrada_total_brl": entrada_brl,
+                "entradas_por_banca": {banca: entrada_brl},
+                "prejuizo_por_banca": {banca: 0.0},
+                "modo": "sinal_independente",
+                "filtro_por_banca": {banca: candidato.get("filtro")},
+                "resultados": {},
+                "pre_stop_reiniciar": False,
+            }
+            estado_frentes[banca].update(
+                ocupada=True,
+                ativo=ativo,
+                direcao=candidato["direcao"],
+                score=candidato["score"],
+                filtro=candidato.get("filtro"),
+                timeframe=timeframe,
+                expiracao=expiracao,
+                pair_id=pair_id,
+                entrada_compartilhada_total_brl=entrada_brl,
+                entrada_atual=stake_conta,
+                recuperacao_pendente=0.0,
+                em_recuperacao=False,
+            )
+            reservas_pendentes[banca] = stake_conta
+            ativos_em_uso.add(ativo)
+            log.info(
+                "BANCA RESERVADA | banca=%s | ativo=%s | entrada_brl=%.2f | gales_fixos=%s | stop_win=R$ %.2f",
+                banca, ativo, entrada_brl, GALES_FIXOS, STOP_WIN_BANCA_BRL,
+            )
+    if bloqueio_pre_stop:
+        log.warning(
+            "SINAL BLOQUEADO | banca=%s | motivo=pre_stop_loss | perda_atual=%.2f | entrada=%.2f",
+            banca, perda_atual_centavos / 100, stake_conta,
+        )
+        processar_pre_stop_loss(banca, ativo)
+        return {}
+    return {banca: candidato}
+
+
 def disparar_sinais_bancas(ativo, candidatos, timeframe, expiracao):
     """Envia um único sinal para uma banca livre; outras usam outros ativos."""
     reservas = reservar_bancas_sinais(ativo, candidatos, timeframe, expiracao)
@@ -3412,8 +3416,8 @@ def home():
                 **dados,
 
                 "assertividade": taxa_banca_real(nome),
-                "gales_proximos": dados["gale_progression_level"],
-                "gale_atual": dados["gale_progression_level"],
+                "gales_proximos": GALES_FIXOS,
+                "gale_atual": dados.get("gale_atual", 0),
                 "prejuizo_acumulado": dados["prejuizo_acumulado"],
                 "pre_stop_loss_disparos": dados["pre_stop_loss_count"],
                 "pre_stop_loss_ultima_perda": dados["pre_stop_loss_ultima_perda"],
@@ -3494,7 +3498,7 @@ def home():
 
         "distribuicao":
             (
-                "Cada banca de sinal recebe um ativo/direção diferente; recuperação condicional usa um sinal ainda não perdido: "
+                "Cinco bancas independentes, cada uma recebe um ativo/sinal diferente; sem recuperação compartilhada: "
                 + "; ".join(
                     f"{banca} = {' · '.join(f'M{tf}' for tf in TIMEFRAME_POR_BANCA[banca])}"
                     for banca in BANCAS
@@ -3570,8 +3574,8 @@ def monitor_practice():
                 "wins": int(dados.get("wins", 0)),
                 "losses": int(dados.get("losses", 0)),
                 "assertividade": taxa_banca_real(nome),
-                "gales_proximos": dados["gale_progression_level"],
-                "gale_atual": int(dados.get("gale_progression_level", 0)),
+                "gales_proximos": GALES_FIXOS,
+                "gale_atual": int(dados.get("gale_atual", 0)),
                 "prejuizo_acumulado": float(dados.get("prejuizo_acumulado", 0.0)),
                 "pre_stop_loss_disparos": int(dados.get("pre_stop_loss_count", 0)),
                 "pre_stop_loss_ativo": bool(dados.get("pre_stop_loss_ativo", False)),
@@ -3589,7 +3593,10 @@ def monitor_practice():
                 "expiracao": dados.get("expiracao"),
                 "operacao": int(dados.get("ciclo_gestao", 0)),
                 "entrada_atual": float(dados.get("entrada_atual", 0.0)),
-                "gales": int(dados.get("gales_reativos", 0)),
+                "gales": GALES_FIXOS,
+                "entrada_proxima_brl": float(dados.get("entrada_proxima_brl", ENTRADA_BASE_BRL)),
+                "lucro_ciclo_stop_win_brl": float(dados.get("lucro_ciclo_stop_win_brl", 0.0)),
+                "stop_win_brl": STOP_WIN_BANCA_BRL,
                 "resultado_liquido": float(dados.get("resultado_liquido", 0.0)),
                 "ultimo_sinal": dados.get("ultimo_sinal"),
                 # O robô não mantém saldo individual verificável por banca.
@@ -3714,11 +3721,13 @@ log.info(
     EXECUTAR_ORDENS
 )
 
-log.info("ENTRADA = 1%% do saldo atual | mínimo R$ %.2f | progressão por LOSS até G5 | multiplicador=x%.1f", ENTRADA_MINIMA, MULTIPLICADOR_GALE)
+log.info(
+    "ENTRADA = R$ 2,00; após WIN reinveste entrada anterior + lucro líquido; LOSS volta a R$ 2; dois gales x2; stop win R$ 100 por banca."
+)
 
 log.info(
-    "GERENCIAMENTO | uma banca; entrada 1%% (mín. R$ 2); a cada 2 sequências LOSS +1 gale até G5; loss no G5 zera gales; recupera 100%% da dívida na próxima operação; stop win 5%% renovável | TIMEFRAMES: %s",
-    " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))
+    "GERENCIAMENTO | cinco bancas independentes; entrada inicial R$ 2; dois gales x2; WIN reinveste entrada + lucro líquido; LOSS volta a R$ 2; stop win R$ 100 por banca renovável; pré-stop 30%% | TIMEFRAMES: %s",
+    " · ".join("M%s" % timeframe for timeframe in sorted(TIMEFRAMES))
 )
 
 log.info(
@@ -3727,7 +3736,7 @@ log.info(
 )
 
 log.info(
-    "DISTRIBUICAO = uma banca para sinais e recuperação; stop win 5%% renovável; stop loss no G5",
+    "DISTRIBUICAO = cinco bancas independentes, sinais distintos; sem recuperação compartilhada; stop win R$ 100 por banca"
 )
 
 log.info(

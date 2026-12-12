@@ -749,7 +749,7 @@ def conectar():
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
             f"💰 Entrada: 1% do saldo atual (mín. R$ 2)\n"
             "🛑 Stop loss: LOSS no G5 zera os gales e o robô continua\n"
-            "📈 Começa em G0; a cada 2 contratos LOSS soma 1 gale até G5; WIN não reduz gales.\n"
+            "📈 Começa em G0; a cada 2 sequências encerradas em LOSS soma 1 gale até G5; WIN não reduz gales.\n"
             "🔁 A recuperação usa 100% da dívida acumulada na próxima operação da mesma banca.\n"
             "🏁 Stop win 5% sobre o saldo inicial da sessão; após atingir, zera os gales e renova a meta sobre o novo saldo.\n"
             "⏳ Aguardar o vencimento do contrato para liquidar"
@@ -2303,7 +2303,7 @@ def snapshot_gestao_global():
             "recuperacoes_em_curso": [BANCA_PRINCIPAL] if deficit_brl > 0 else [],
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "Uma banca começa em G0; a cada 2 contratos LOSS soma 1 gale até G5; WIN não reduz gales. Um LOSS no G5 zera a progressão e continua.",
+            "regra_gales": "Uma banca começa em G0; a cada 2 sequências encerradas em LOSS soma 1 gale até G5; WIN não reduz gales. Um LOSS no G5 zera a progressão e continua.",
             "gales_sem_limite": False,
             "max_gales_por_banca": {BANCA_PRINCIPAL: MAX_GALES},
             "multiplicador_gale": multiplicador,
@@ -3717,7 +3717,7 @@ log.info(
 log.info("ENTRADA = 1%% do saldo atual | mínimo R$ %.2f | progressão por LOSS até G5 | multiplicador=x%.1f", ENTRADA_MINIMA, MULTIPLICADOR_GALE)
 
 log.info(
-    "GERENCIAMENTO | uma banca; entrada 1%% (mín. R$ 2); a cada 2 LOSS +1 gale até G5; loss no G5 zera gales; recupera 100%% da dívida na próxima operação; stop win 5%% renovável | TIMEFRAMES: %s",
+    "GERENCIAMENTO | uma banca; entrada 1%% (mín. R$ 2); a cada 2 sequências LOSS +1 gale até G5; loss no G5 zera gales; recupera 100%% da dívida na próxima operação; stop win 5%% renovável | TIMEFRAMES: %s",
     " · ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))
 )
 

@@ -19,7 +19,7 @@ from iq_option_client import IQOptionClient
 # VERSÃO
 # ============================================================
 
-VERSAO = "BASKARAIDO-IQ-PRACTICE-FIVE-INDEPENDENT-PROFIT-ROLLING-BANKS"
+VERSAO = "BASKARAIDO-IQ-PRACTICE-SINGLE-PROFIT-ROLLING-BANK"
 
 app = Flask(__name__)
 
@@ -180,7 +180,7 @@ ENTRADA_MINIMA = 2.00
 MULTIPLICADOR_GALE = 2.0
 PERCENTUAL_ENTRADA_PRINCIPAL = env_float("ENTRADA_PERCENTUAL", 0.01, 0.0)
 MULTIPLICADORES_POR_GALES = {nivel: 2.0 for nivel in range(6)}
-MULTIPLICADORES_POR_BANCA = {f"BANCA {i}": 2.0 for i in range(1, 6)}
+MULTIPLICADORES_POR_BANCA = {f"BANCA {i}": 2.0 for i in range(1, 2)}
 RECUPERACAO_ATE_WIN = False
 GALES_FIXOS = 2
 GALES_INICIAIS = 0
@@ -196,8 +196,8 @@ RECUPERACAO_PERCENTUAL = 0.0
 PRE_STOP_LOSS_BRL = Decimal("0.00")
 PRE_STOP_LOSS_PERCENTUAL = Decimal("0.30")
 PORTFOLIO_EXPIRY_GRACE_SECONDS = 300
-QTD_BANCAS = 5
-QTD_BANCAS_SINAL = 5
+QTD_BANCAS = 1
+QTD_BANCAS_SINAL = 1
 ENTRADA_BASE_BRL = 2.00
 EXPOSICAO_MAXIMA_SINAL_BRL = ENTRADA_BASE_BRL * sum(MULTIPLICADORES_POR_BANCA["BANCA 1"] ** nivel for nivel in range(MAX_GALES + 1))
 ENTRADA_COMPARTILHADA_INICIAL_BRL = 2.00
@@ -337,7 +337,7 @@ TIMEFRAMES = {
 # BANCAS
 # ============================================================
 
-BANCAS_SINAL = [f"BANCA {i}" for i in range(1, 6)]
+BANCAS_SINAL = [f"BANCA {i}" for i in range(1, 2)]
 BANCA_PRINCIPAL = BANCAS_SINAL[0]
 BANCA_RECUPERACAO = None
 BANCAS = BANCAS_SINAL
@@ -710,10 +710,10 @@ def conectar():
             "🧪 Corretora: IQ Option | Conta: PRACTICE confirmada\n"
             f"💰 Saldo PRACTICE: {saldo:.2f} {moeda}\n"
             f"💵 Entrada principal: R$ {calcular_entrada_principal_brl(saldo, nova):.2f} ({entrada:.2f} {moeda})\n"
-            "🏦 Cinco bancas independentes, cada uma com sinais diferentes\n"
+            "🏦 Uma banca operando um sinal por vez\n"
             f"⏱ {' · '.join(f'M{tf}' for tf in sorted(TIMEFRAMES))} | Opções digitais CALL/PUT\n"
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
-            "💰 Entrada inicial de R$ 2 por banca\n"
+            "💰 Entrada inicial de R$ 2\n"
             "🔄 Após WIN, a próxima entrada é a entrada anterior + lucro líquido\n"
             "🛑 Sequência LOSS após entrada + dois gales x2 retorna a R$ 2\n"
             "🏁 Stop win individual: R$ 100; reinicia em R$ 2 e continua\n"
@@ -2087,7 +2087,7 @@ def pre_stop_loss_atingido(perda_confirmada, proxima_entrada=0.0, saldo=None):
     return perda_centavos >= limite_centavos or perda_centavos + proxima_centavos > limite_centavos
 
 def reiniciar_gestao_banca_apos_pre_stop(banca, perda_operacao):
-    """Reinicia as cinco entradas após o pré-stop global."""
+    """Reinicia a entrada da banca após o pré-stop global."""
     global pre_stop_loss_pendente, divida_recuperacao_compartilhada_centavos
     global pre_stop_loss_base_resultado_centavos
     global perdas_brutas_bancas_sinal_centavos, resultado_liquido_recuperacao_centavos
@@ -2293,7 +2293,7 @@ def snapshot_gestao_global():
             "quantidade_bancas": len(BANCAS_SINAL),
             "quantidade_bancas_sinal_ativas": len(BANCAS_SINAL),
             "faixa_lucro_percentual_atual": round(percentual_lucro_atual_locked() * 100, 2),
-            "faixas_bancas": "Cinco bancas independentes, cada uma com lucro, entrada, gales e stop win próprios.",
+            "faixas_bancas": "Uma banca com lucro, entrada, gales e stop win individuais.",
             "bancas_sinal_ativas": list(BANCAS_SINAL),
             "filtros_sinais": assertividade_filtros["filtros"],
             "filtro_lider": assertividade_filtros["filtro_lider"],
@@ -2302,7 +2302,7 @@ def snapshot_gestao_global():
             "pre_stop_loss_conta": obter_limite_pre_stop_loss_conta(ultimo_saldo_demo),
             "pre_stop_loss_percentual": float(PRE_STOP_LOSS_PERCENTUAL * 100),
             "pre_stop_loss_tipo": "percentual_saldo_atual",
-            "regra_pre_stop_loss": "Pré-stop em 30% do saldo atual. Bloqueia novas entradas se as perdas líquidas acumuladas mais a próxima entrada ultrapassarem o limite; após encerrar operações abertas, reinicia as cinco entradas em R$ 2 e zera os ciclos.",
+            "regra_pre_stop_loss": "Pré-stop em 30% do saldo atual. Bloqueia novas entradas se as perdas líquidas acumuladas mais a próxima entrada ultrapassarem o limite; após encerrar operações abertas, reinicia a entrada em R$ 2 e zera o ciclo.",
             "multiplicadores_por_gales": {str(n): multiplicador for n in range(GALES_FIXOS + 1)},
             "envio_indeterminado": dict(next(iter(envios_indeterminados.values())) if envios_indeterminados else {}) or None,
             "envios_indeterminados": [dict(item) for item in envios_indeterminados.values()],
@@ -3498,7 +3498,7 @@ def home():
 
         "distribuicao":
             (
-                "Cinco bancas independentes, cada uma recebe um ativo/sinal diferente; sem recuperação compartilhada: "
+                "Uma banca opera um ativo/sinal por vez; sem recuperação: "
                 + "; ".join(
                     f"{banca} = {' · '.join(f'M{tf}' for tf in TIMEFRAME_POR_BANCA[banca])}"
                     for banca in BANCAS
@@ -3726,7 +3726,7 @@ log.info(
 )
 
 log.info(
-    "GERENCIAMENTO | cinco bancas independentes; entrada inicial R$ 2; dois gales x2; WIN reinveste entrada + lucro líquido; LOSS volta a R$ 2; stop win R$ 100 por banca renovável; pré-stop 30%% | TIMEFRAMES: %s",
+    "GERENCIAMENTO | uma banca; entrada inicial R$ 2; dois gales x2; WIN reinveste entrada + lucro líquido; LOSS volta a R$ 2; stop win R$ 100 por banca renovável; pré-stop 30%% | TIMEFRAMES: %s",
     " · ".join("M%s" % timeframe for timeframe in sorted(TIMEFRAMES))
 )
 
@@ -3736,7 +3736,7 @@ log.info(
 )
 
 log.info(
-    "DISTRIBUICAO = cinco bancas independentes, sinais distintos; sem recuperação compartilhada; stop win R$ 100 por banca"
+    "DISTRIBUICAO = uma banca, um sinal por vez; sem recuperação; stop win R$ 100 renovável"
 )
 
 log.info(

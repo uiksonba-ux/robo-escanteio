@@ -210,4 +210,4 @@ class BankSessionLimits:
         self.starting_equity_brl = starting_equity
         self.current_pnl_brl = 0.0
         self.stopped_by = None
-\n
+

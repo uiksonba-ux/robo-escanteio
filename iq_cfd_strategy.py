@@ -162,3 +162,52 @@ def analyze_candles(
 def signal_as_dict(signal: Optional[CFDSignal]):
     """Serialize a signal for a dashboard or simulation log."""
     return asdict(signal) if signal is not None else None
+
+@dataclass
+class BankSessionLimits:
+    """Session-level stop win/loss measured against starting account equity.
+
+    Feed update_equity() the account equity in BRL, including unrealized P/L.
+    Once either limit is reached, the guard stays stopped until explicitly reset.
+    The caller must close open positions and block new entries when stopped_by
+    becomes STOP_WIN or STOP_LOSS. There is deliberately no elapsed-time exit.
+    """
+    starting_equity_brl: float
+    stop_loss_brl: float = 200.0
+    stop_win_brl: float = 50.0
+    current_pnl_brl: float = 0.0
+    stopped_by: Optional[str] = None
+
+    def __post_init__(self):
+        values = (self.starting_equity_brl, self.stop_loss_brl, self.stop_win_brl)
+        if any(not isfinite(float(value)) for value in values):
+            raise ValueError("Session limits must be finite")
+        if self.starting_equity_brl <= 0 or self.stop_loss_brl <= 0 or self.stop_win_brl <= 0:
+            raise ValueError("Starting equity and stop limits must be positive")
+
+    @property
+    def can_open_position(self) -> bool:
+        return self.stopped_by is None
+
+    def update_equity(self, equity_brl: float) -> str:
+        """Update from current equity; return CONTINUE, STOP_WIN, or STOP_LOSS."""
+        equity = float(equity_brl)
+        if not isfinite(equity):
+            raise ValueError("Equity must be finite")
+        self.current_pnl_brl = equity - self.starting_equity_brl
+        if self.stopped_by is None:
+            if self.current_pnl_brl >= self.stop_win_brl:
+                self.stopped_by = "STOP_WIN"
+            elif self.current_pnl_brl <= -self.stop_loss_brl:
+                self.stopped_by = "STOP_LOSS"
+        return self.stopped_by or "CONTINUE"
+
+    def reset(self, starting_equity_brl: float):
+        """Start a fresh session explicitly; limits do not reset on their own."""
+        starting_equity = float(starting_equity_brl)
+        if not isfinite(starting_equity) or starting_equity <= 0:
+            raise ValueError("Starting equity must be positive and finite")
+        self.starting_equity_brl = starting_equity
+        self.current_pnl_brl = 0.0
+        self.stopped_by = None
+\n

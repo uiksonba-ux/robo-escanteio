@@ -19,7 +19,7 @@ from iq_option_client import IQOptionClient
 # VERSÃO
 # ============================================================
 
-VERSAO = "BASKARAIDO-IQ-PRACTICE-SINGLE-FIXED-ENTRY-10-GALES-STOP-LOSS"
+VERSAO = "BASKARAIDO-IQ-PRACTICE-SINGLE-FIXED-ENTRY-10-GALES-PRE-STOP-LOSS"
 
 app = Flask(__name__)
 
@@ -212,7 +212,6 @@ resultado_liquido_recuperacao_centavos = 0
 sinais_perdedores_pendentes = set()
 modo_recuperacao_compartilhada = False
 pre_stop_loss_pendente = None
-stop_loss_atingido = False
 lucro_liquido_pareado_centavos = 0
 pares_compartilhados = {}
 META_LUCRO_BRL = 0.00
@@ -718,7 +717,7 @@ def conectar():
             "🔄 A entrada permanece fixa em R$ 2 após WIN ou LOSS\n"
             "🛑 Entrada + 10 gales com multiplicador x3\n"
             "🏁 Sem stop win\n"
-            "🛡 Stop loss de 50% do saldo atual; ao atingir, pausa as entradas\n"
+            "🛡 Pré-stop loss de 50% do saldo atual; reinicia o ciclo e continua\n"
             "⏳ Aguardar o vencimento do contrato para liquidar"
         )
         return True
@@ -2076,8 +2075,6 @@ def obter_limite_pre_stop_loss_brl(saldo=None):
 
 def pre_stop_loss_atingido(perda_confirmada, proxima_entrada=0.0, saldo=None):
     """Retorna se a perda acumulada e a próxima entrada alcançam o limite percentual."""
-    if stop_loss_atingido:
-        return True
     if pre_stop_loss_pendente is not None:
         return True
     if PRE_STOP_LOSS_BRL <= 0 and PRE_STOP_LOSS_PERCENTUAL <= 0:
@@ -2089,32 +2086,53 @@ def pre_stop_loss_atingido(perda_confirmada, proxima_entrada=0.0, saldo=None):
     proxima_centavos = max(0, em_centavos(proxima_entrada))
     return perda_centavos >= limite_centavos or perda_centavos + proxima_centavos > limite_centavos
 
-def registrar_stop_loss_atingido(banca, perda_operacao):
-    """Aciona o stop loss e pausa o robô para o restante desta sessão."""
-    global pre_stop_loss_pendente, stop_loss_atingido
+def reiniciar_gestao_banca_apos_pre_stop(banca, perda_operacao):
+    """Reinicia a entrada da banca após o pré-stop global."""
+    global pre_stop_loss_pendente, divida_recuperacao_compartilhada_centavos
+    global pre_stop_loss_base_resultado_centavos
+    global perdas_brutas_bancas_sinal_centavos, resultado_liquido_recuperacao_centavos
+    global sinais_perdedores_pendentes
     with estado_lock:
-        if stop_loss_atingido:
-            return True
-        stop_loss_atingido = True
+        for nome in BANCAS:
+            dados = estado_frentes[nome]
+            if nome == banca:
+                dados["pre_stop_loss_count"] += 1
+                dados["pre_stop_loss_ultima_perda"] = round(float(perda_operacao), 2)
+            dados["pre_stop_loss_ativo"] = False
+            dados["resultado_liquido"] = 0.0
+            dados["prejuizo_acumulado"] = 0.0
+            dados["recuperacao_pendente"] = 0.0
+            dados["em_recuperacao"] = False
+            dados["gale_progression_level"] = GALES_FIXOS
+            dados["gale_atual"] = 0
+            dados["gales_reativos"] = GALES_FIXOS
+            dados["entradas_recuperacao_restantes"] = 0
+            dados["recuperacao_estendida"] = False
+            dados["entrada_proxima_brl"] = ENTRADA_BASE_BRL
+            dados["lucro_ciclo_stop_win_brl"] = 0.0
+        pre_stop_loss_base_resultado_centavos = resultado_global_centavos
+        divida_recuperacao_compartilhada_centavos = 0
+        perdas_brutas_bancas_sinal_centavos = 0
+        resultado_liquido_recuperacao_centavos = 0
+        sinais_perdedores_pendentes.clear()
         pre_stop_loss_pendente = None
-        dados = estado_frentes[banca]
-        dados["pre_stop_loss_count"] = int(dados.get("pre_stop_loss_count", 0)) + 1
-        dados["pre_stop_loss_ultima_perda"] = round(float(perda_operacao), 2)
-        dados["pre_stop_loss_ativo"] = True
-    limite_conta = obter_limite_pre_stop_loss_conta()
-    limite_brl = obter_limite_pre_stop_loss_brl()
+        pair_id = estado_frentes[banca].get("pair_id")
+        pair = pares_compartilhados.get(pair_id) if pair_id else None
+        if pair is not None:
+            pair["pre_stop_reiniciar"] = True
+        atualizar_modo_recuperacao_locked()
     log.warning(
-        "STOP LOSS ATINGIDO | banca=%s | perda_conta=%.2f | limite_conta=%.2f | "
-        "limite_brl=%.2f | robo_pausado=true | conta=PRACTICE",
-        banca, perda_operacao, limite_conta, limite_brl,
+        "PRE-STOP LOSS | banca=%s | perda_conta=%.2f | limite_conta=%.2f | limite_brl=%.2f | "
+        "ciclo_reiniciado=true | recuperacao_zerada=true | historico_global_preservado=true | conta=PRACTICE",
+        banca, perda_operacao, obter_limite_pre_stop_loss_conta(), obter_limite_pre_stop_loss_brl()
     )
     telegram(
-        f"🛑 STOP LOSS | {banca} atingiu 50% do saldo atual "
-        f"(limite de R$ {limite_brl:.2f}). O robô pausou as novas entradas. "
-        "IQ Option PRACTICE"
+        f"🛑 PRÉ STOP-LOSS | {banca}\n"
+        f"Limite atual (50% do saldo): R$ {obter_limite_pre_stop_loss_brl():.2f}. "
+        "O ciclo das bancas foi reiniciado, a pendência de recuperação foi zerada "
+        "e o robô continua operando após o reset. IQ Option PRACTICE"
     )
     return True
-
 
 def prejuizo_global_conta_centavos_locked():
     """Calcula a queda líquida da estratégia desde o início da sessão."""
@@ -2142,20 +2160,18 @@ def processar_pre_stop_loss(banca, ativo):
                     "banca": banca, "ativo": ativo, "perda": round(perda, 2)
                 }
             log.warning(
-                "STOP LOSS AGUARDA | banca=%s | demais operações encerram sem novas entradas",
+                "PRE-STOP AGUARDA | banca=%s | demais operações encerram sem novas entradas",
                 banca,
             )
             return False
     if contexto is not None and finalizar_operacao_global(banca) is None:
         return False
-    return registrar_stop_loss_atingido(banca, perda)
+    return reiniciar_gestao_banca_apos_pre_stop(banca, perda)
 
 
 def verificar_pre_stop_loss():
-    """Aplica o stop loss quando não houver operação pendente."""
+    """Aplica o pré-stop quando não houver operação pendente."""
     with estado_lock:
-        if stop_loss_atingido:
-            return False
         if operacoes_ativas or ordens_pendentes or envios_indeterminados or reservas_pendentes:
             return False
         if pre_stop_loss_pendente is not None:
@@ -2167,7 +2183,7 @@ def verificar_pre_stop_loss():
             banca = BANCA_PRINCIPAL
             pendente = {
                 "banca": banca,
-                "ativo": estado_frentes[banca].get("ativo") or "STOP-LOSS",
+                "ativo": estado_frentes[banca].get("ativo") or "PRE-STOP",
                 "perda": perda_centavos / 100,
             }
     return reiniciar_gestao_banca_apos_pre_stop(
@@ -2286,15 +2302,13 @@ def snapshot_gestao_global():
             "pre_stop_loss_conta": obter_limite_pre_stop_loss_conta(ultimo_saldo_demo),
             "pre_stop_loss_percentual": float(PRE_STOP_LOSS_PERCENTUAL * 100),
             "pre_stop_loss_tipo": "percentual_saldo_atual",
-            "stop_loss_atingido": stop_loss_atingido,
-            "stop_loss_atingido": stop_loss_atingido,
-            "regra_pre_stop_loss": "Stop loss de 50% do saldo atual, recalculado. Ao atingir, pausa permanentemente as entradas do robô nesta sessão.",
+            "regra_pre_stop_loss": "Pré-stop loss de 50% do saldo atual, recalculado. Ao atingir, reinicia o ciclo em R$ 2 e o robô continua operando.",
             "multiplicadores_por_gales": {str(n): multiplicador for n in range(GALES_FIXOS + 1)},
             "envio_indeterminado": dict(next(iter(envios_indeterminados.values())) if envios_indeterminados else {}) or None,
             "envios_indeterminados": [dict(item) for item in envios_indeterminados.values()],
             "envios_indeterminados_count": len(envios_indeterminados),
             "ordens_pendentes": len(ordens_pendentes),
-            "ciclos": "Entrada fixa de R$ 2 em toda sequência; sem stop win.",
+            "ciclos": "Entrada fixa de R$ 2 em toda sequência; sem stop win; ao atingir o pré-stop, o ciclo é zerado e continua.",
             "regra_recuperacao": "Recuperação desativada.",
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
@@ -3449,7 +3463,7 @@ def home():
             saldo,
 
         "execucao":
-            bool(EXECUTAR_ORDENS and not stop_loss_atingido),
+            bool(EXECUTAR_ORDENS),
 
         "score_min":
             SCORE_MIN,
@@ -3593,7 +3607,7 @@ def monitor_practice():
         "schema_version": 1,
         "conta": "PRACTICE",
         "modo": "somente_leitura",
-        "ordens_habilitadas": bool(EXECUTAR_ORDENS and not stop_loss_atingido),
+        "ordens_habilitadas": bool(EXECUTAR_ORDENS),
         "origem": "robo_practice_memoria_volatil",
         "persistencia": "nao_persistido_reinicia_com_processo",
         "atualizado_em": agora_brasil().isoformat(),
@@ -3701,11 +3715,11 @@ log.info(
 )
 
 log.info(
-    "ENTRADA FIXA = R$ 2,00; 10 gales x3; sem stop win; stop loss de 50% do saldo atual."
+    "ENTRADA FIXA = R$ 2,00; 10 gales x3; sem stop win; pré-stop loss de 50% do saldo atual, reinicia o ciclo e continua."
 )
 
 log.info(
-    "GERENCIAMENTO | uma banca; entrada fixa R$ 2; 10 gales x3; sem stop win; stop loss 50%% do saldo atual | TIMEFRAMES: %s",
+    "GERENCIAMENTO | uma banca; entrada fixa R$ 2; 10 gales x3; sem stop win; pré-stop loss 50%% do saldo atual; reinicia e continua | TIMEFRAMES: %s",
     " · ".join("M%s" % timeframe for timeframe in sorted(TIMEFRAMES))
 )
 
@@ -3715,7 +3729,7 @@ log.info(
 )
 
 log.info(
-    "DISTRIBUICAO = uma banca, um sinal por vez; entrada fixa R$ 2; 10 gales x3; stop loss 50%; sem stop win"
+    "DISTRIBUICAO = uma banca, um sinal por vez; entrada fixa R$ 2; 10 gales x3; pré-stop loss 50%; reinicia e continua; sem stop win"
 )
 
 log.info(

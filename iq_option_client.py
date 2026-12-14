@@ -357,7 +357,11 @@ class IQOptionClient:
         (including the current -op suffix) and IDs used to build digital orders.
         """
         now = time.monotonic()
-        if not refresh and self._symbols_cache and now - self._symbols_cache_at < 300:
+        # Tradeability checks run on the scanner path. The upstream get_all_init()
+        # can block indefinitely, so never refresh the full catalog synchronously
+        # just because this five-minute cache expired. Refresh explicitly during
+        # startup/reconnect (refresh=True), then use that session snapshot.
+        if not refresh and self._symbols_cache:
             return dict(self._symbols_cache)
         with self._lock:
             if not self.check_connect():

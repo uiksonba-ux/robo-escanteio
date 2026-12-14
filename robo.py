@@ -177,17 +177,17 @@ TEMPO_BLOQUEIO = env_int(
 
 ENTRADA_MINIMA = 2.00
 
-MULTIPLICADOR_GALE = 1.0
+MULTIPLICADOR_GALE = 2.0
 PERCENTUAL_ENTRADA_PRINCIPAL = env_float("ENTRADA_PERCENTUAL", 0.0, 0.0)
 MULTIPLICADORES_POR_GALES = {0: 1.0}
-MULTIPLICADORES_POR_BANCA = {f"BANCA {i}": 1.0 for i in range(1, 11)}
+MULTIPLICADORES_POR_BANCA = {f"BANCA {i}": 2.0 for i in range(1, 11)}
 RECUPERACAO_ATE_WIN = False
 GALES_FIXOS = 0
 GALES_INICIAIS = 0
 GALES_MINIMOS = 0
 GALES_POR_CICLO = 0
-MAX_GALES = 0
-PERDAS_PARA_AUMENTAR_GALE = 2
+MAX_GALES = 10
+PERDAS_PARA_AUMENTAR_GALE = 1
 BOOTSTRAP_GALE_PROGRESS = env_int("BOOTSTRAP_GALE_PROGRESS", 0, 0, MAX_GALES)
 BOOTSTRAP_PERDAS_DESDE_GALE = env_int("BOOTSTRAP_PERDAS_DESDE_GALE", 0, 0, PERDAS_PARA_AUMENTAR_GALE - 1)
 STOP_WIN_PERCENTUAL = Decimal("0.00")
@@ -695,8 +695,8 @@ def conectar():
             entrada_compartilhada_total_brl = obter_entrada_compartilhada_base_brl(saldo, nova)
             entrada_compartilhada_inicializada = True
             log.info(
-                "ENTRADAS INICIAIS | bancas=%s | base_por_banca=R$ %.2f | gales_fixos=%s x%.1f",
-                QTD_BANCAS, ENTRADA_BASE_BRL, GALES_FIXOS, MULTIPLICADOR_GALE,
+                "ENTRADAS INICIAIS | bancas=%s | base_por_banca=R$ %.2f | gales_iniciais=%s | max=%s | x%.1f",
+                QTD_BANCAS, ENTRADA_BASE_BRL, GALES_INICIAIS, MAX_GALES, MULTIPLICADOR_GALE,
             )
         entrada = obter_entrada_base(saldo)
         moeda = nova.currency
@@ -717,7 +717,7 @@ def conectar():
             "🔄 A entrada permanece fixa em R$ 2 após WIN ou LOSS\n"
             "🛑 Sem stop loss e sem stop win\n"
             "🏁 Sem stop win\n"
-            "💵 Entrada fixa de R$ 10; sem gale\n"
+            "💵 Entrada-base R$ 10; progressão por banca até 10 gales, multiplicador 2x\n"
             "⏳ Aguardar o vencimento do contrato para liquidar"
         )
         return True
@@ -1870,24 +1870,33 @@ def registrar_loss(
 
 
 def atualizar_progressao_gale(banca, gales_da_sequencia, resultado, nivel_final):
-    """Mantém a entrada fixa sem progressão de gale."""
+    """Atualiza os gales da próxima sequência pelo resultado líquido fechado."""
     del gales_da_sequencia, nivel_final
     with estado_lock:
         dados = estado_frentes[banca]
+        atual = int(dados.get("gale_progression_level", GALES_INICIAIS))
         if resultado == "loss":
-            dados["entrada_proxima_brl"] = ENTRADA_BASE_BRL
-        dados["gale_progression_level"] = 0
+            proximo = min(MAX_GALES, atual + 1)
+        elif resultado == "win":
+            proximo = max(GALES_MINIMOS, atual - 1)
+        else:
+            proximo = atual
+        dados["entrada_proxima_brl"] = ENTRADA_BASE_BRL
+        dados["gale_progression_level"] = proximo
         dados["gale_atual"] = 0
-        dados["gales_reativos"] = GALES_FIXOS
+        dados["gales_reativos"] = proximo
         dados["entrada_atual"] = converter_brl_para_conta(
             float(dados.get("entrada_proxima_brl", ENTRADA_BASE_BRL)), api
         )
-    return GALES_FIXOS
+    return proximo
 
 
 def gales_configurados_banca_locked(banca):
-    del banca
-    return GALES_FIXOS
+    dados = estado_frentes[banca]
+    return max(
+        GALES_MINIMOS,
+        min(MAX_GALES, int(dados.get("gale_progression_level", GALES_INICIAIS))),
+    )
 
 
 def multiplicador_por_banca(banca):
@@ -2200,7 +2209,7 @@ def snapshot_gestao_global():
         entradas_por_gale = {
             banca: {
                 nivel: round(entradas_brl[banca] * multiplicador_por_banca(banca) ** nivel, 2)
-                for nivel in range(GALES_FIXOS + 1)
+                for nivel in range(gales_configurados_banca_locked(banca) + 1)
             }
             for banca in BANCAS_SINAL
         }
@@ -2215,7 +2224,7 @@ def snapshot_gestao_global():
         assertividade_por_banca = {
             banca: taxa_banca_real(banca) for banca in BANCAS_SINAL
         }
-        gales_por_banca = {banca: GALES_FIXOS for banca in BANCAS_SINAL}
+        gales_por_banca = {banca: gales_configurados_banca_locked(banca) for banca in BANCAS_SINAL}
         direcao_por_banca = {
             banca: estado_frentes[banca].get("direcao") or "aguardando sinal"
             for banca in BANCAS_SINAL
@@ -2267,9 +2276,9 @@ def snapshot_gestao_global():
             "recuperacoes_em_curso": [],
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "Sem gale; entrada fixa de R$ 10 por banca.",
+            "regra_gales": "Por banca: sequência fechada em WIN reduz 1 gale (mínimo 0); em LOSS aumenta 1 (máximo 10); empate mantém; multiplicador 2x."
             "gales_sem_limite": False,
-            "max_gales_por_banca": {banca: GALES_FIXOS for banca in BANCAS_SINAL},
+            "max_gales_por_banca": {banca: MAX_GALES for banca in BANCAS_SINAL},
             "multiplicador_gale": multiplicador,
             "multiplicadores_por_banca": MULTIPLICADORES_POR_BANCA,
             "direcao_por_banca": direcao_por_banca,
@@ -2282,18 +2291,18 @@ def snapshot_gestao_global():
             "losses_ciclo_assertividade": placar_global_janela_real()[1],
             "sinais_encerrados_no_ciclo_assertividade": sinais_fechados_janela_global,
             "limite_reset_assertividade_global": 100,
-            "gales_proximos": GALES_FIXOS,
+            "gales_proximos": gales_configurados_banca_locked(BANCA_PRINCIPAL),
             "assertividade_por_banca": assertividade_por_banca,
             "gales_por_banca": gales_por_banca,
-            "gale_atual_por_banca": {banca: GALES_FIXOS for banca in BANCAS_SINAL},
+            "gale_atual_por_banca": {banca: int(estado_frentes[banca].get("gale_progression_level", GALES_INICIAIS)) for banca in BANCAS_SINAL},
             "prejuizo_por_banca": {banca: 0.0 for banca in BANCAS_SINAL},
-            "sequencia_gales": list(range(GALES_FIXOS + 1)),
+            "sequencia_gales": list(range(gales_por_banca.get(BANCA_PRINCIPAL, GALES_INICIAIS) + 1)),
             "entradas_por_gale": entradas_por_gale[BANCA_PRINCIPAL],
             "entradas_por_gale_por_banca": entradas_por_gale,
             "quantidade_bancas": len(BANCAS_SINAL),
             "quantidade_bancas_sinal_ativas": len(BANCAS_SINAL),
             "faixa_lucro_percentual_atual": round(percentual_lucro_atual_locked() * 100, 2),
-            "faixas_bancas": "Dez bancas virtuais, R$ 10 fixos por entrada, sem gale, stop win ou stop loss.",
+            "faixas_bancas": "Dez bancas; entrada-base R$ 10; WIN de sequência fechada reduz 1 gale, LOSS aumenta 1; máximo 10, multiplicador 2x; sem stops."
             "bancas_sinal_ativas": list(BANCAS_SINAL),
             "filtros_sinais": assertividade_filtros["filtros"],
             "filtro_lider": assertividade_filtros["filtro_lider"],
@@ -2303,12 +2312,12 @@ def snapshot_gestao_global():
             "pre_stop_loss_percentual": float(PRE_STOP_LOSS_PERCENTUAL * 100),
             "pre_stop_loss_tipo": "desativado",
             "regra_pre_stop_loss": "Stop loss desativado.",
-            "multiplicadores_por_gales": {str(n): multiplicador for n in range(GALES_FIXOS + 1)},
+            "multiplicadores_por_gales": {str(n): multiplicador ** n for n in range(MAX_GALES + 1)},
             "envio_indeterminado": dict(next(iter(envios_indeterminados.values())) if envios_indeterminados else {}) or None,
             "envios_indeterminados": [dict(item) for item in envios_indeterminados.values()],
             "envios_indeterminados_count": len(envios_indeterminados),
             "ordens_pendentes": len(ordens_pendentes),
-            "ciclos": "Cada banca usa entrada fixa de R$ 10, sem gale e sem limites de stop win ou stop loss.",
+            "ciclos": "Cada banca usa entrada-base de R$ 10; gale atualiza após o resultado líquido da sequência fechada; sem limites de stop win ou stop loss."
             "regra_recuperacao": "Recuperação desativada.",
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
@@ -2395,7 +2404,7 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
                 contexto = {
                     "posicao": 0,
                     "numero": estado_frentes[banca]["ciclo_gestao"] + 1,
-                    "gales": GALES_FIXOS,
+                    "gales": max_gales_banca,
                     "assertividade_banca": assertividade_atual,
                     "base": base_para_entrada,
                     "entrada": base_para_entrada,
@@ -2745,7 +2754,7 @@ def aguardar_resultado_confirmado(order_id):
 
 
 def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao, filtro=None):
-    """Executa uma entrada digital sem gale, limitada pelo saldo disponível."""
+    """Executa uma sequência digital com gales progressivos, limitada pelo saldo disponível."""
     ativo = str(ativo).strip().upper()
     with estado_lock:
         dados = estado_frentes[banca]
@@ -2763,7 +2772,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao, filtro=Non
         gales = int(contexto.get("gales", GALES_INICIAIS))
         log.info(
             "GESTAO | banca=%s | operação=%s | entrada_base=R$ %.2f | gales_na_sequencia=%s | "
-            "multiplicador=x%.1f | sem gale | conta=PRACTICE",
+            "multiplicador=x%.1f | conta=PRACTICE",
             banca, contexto["numero"], float(contexto["entrada_brl"]),
             gales, float(contexto.get("multiplicador", multiplicador_por_banca(banca))),
         )
@@ -3409,7 +3418,7 @@ def home():
                 **dados,
 
                 "assertividade": taxa_banca_real(nome),
-                "gales_proximos": GALES_FIXOS,
+                "gales_proximos": gales_configurados_banca_locked(nome),
                 "gale_atual": dados.get("gale_atual", 0),
                 "prejuizo_acumulado": dados["prejuizo_acumulado"],
                 "pre_stop_loss_disparos": dados["pre_stop_loss_count"],
@@ -3491,7 +3500,7 @@ def home():
 
         "distribuicao":
             (
-                "Até dez bancas operam ativos/sinais diferentes em paralelo; sem gale nem stops: "
+                Até dez bancas operam sinais diferentes em paralelo; progressão independente, até 10 gales 2x e sem stops: "
                 + "; ".join(
                     f"{banca} = {' · '.join(f'M{tf}' for tf in TIMEFRAME_POR_BANCA[banca])}"
                     for banca in BANCAS
@@ -3567,7 +3576,7 @@ def monitor_practice():
                 "wins": int(dados.get("wins", 0)),
                 "losses": int(dados.get("losses", 0)),
                 "assertividade": taxa_banca_real(nome),
-                "gales_proximos": GALES_FIXOS,
+                "gales_proximos": gales_configurados_banca_locked(nome),
                 "gale_atual": int(dados.get("gale_atual", 0)),
                 "prejuizo_acumulado": float(dados.get("prejuizo_acumulado", 0.0)),
                 "pre_stop_loss_disparos": int(dados.get("pre_stop_loss_count", 0)),
@@ -3586,7 +3595,7 @@ def monitor_practice():
                 "expiracao": dados.get("expiracao"),
                 "operacao": int(dados.get("ciclo_gestao", 0)),
                 "entrada_atual": float(dados.get("entrada_atual", 0.0)),
-                "gales": GALES_FIXOS,
+                "gales": gales_configurados_banca_locked(nome),
                 "entrada_proxima_brl": float(dados.get("entrada_proxima_brl", ENTRADA_BASE_BRL)),
                 "lucro_ciclo_stop_win_brl": float(dados.get("lucro_ciclo_stop_win_brl", 0.0)),
                 "stop_win_brl": None if STOP_WIN_BANCA_BRL <= 0 else STOP_WIN_BANCA_BRL,
@@ -3715,11 +3724,11 @@ log.info(
 )
 
 log.info(
-    "ENTRADA FIXA = R$ 10,00 por banca; dez sinais simultâneos; sem gale; sem stop win ou stop loss."
+    "ENTRADA-BASE = R$ 10,00 por banca; dez sinais simultâneos; gale inicial 0; WIN fechado reduz 1, LOSS fechado aumenta 1; máximo 10; multiplicador 2x; sem stop win ou stop loss."
 )
 
 log.info(
-    "GERENCIAMENTO | dez bancas simultâneas; entrada fixa R$ 10; sem gale e sem stops | TIMEFRAMES: %s",
+    "GERENCIAMENTO | dez bancas; base R$ 10; 0–10 gales progressivos por resultado fechado; multiplicador 2x; sem stops | TIMEFRAMES: %s",
     " · ".join("M%s" % timeframe for timeframe in sorted(TIMEFRAMES))
 )
 
@@ -3729,7 +3738,7 @@ log.info(
 )
 
 log.info(
-    "DISTRIBUICAO = dez bancas virtuais; até dez sinais/ativos diferentes em paralelo; R$ 10 cada; sem gale e sem stops"
+    "DISTRIBUICAO = dez bancas independentes; até dez sinais diferentes; base R$ 10; gales 0–10 por sequência fechada; multiplicador 2x; sem stops"
 )
 
 log.info(

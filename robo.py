@@ -2302,7 +2302,7 @@ def snapshot_gestao_global():
             "quantidade_bancas": len(BANCAS_SINAL),
             "quantidade_bancas_sinal_ativas": len(BANCAS_SINAL),
             "faixa_lucro_percentual_atual": round(percentual_lucro_atual_locked() * 100, 2),
-            "faixas_bancas": "Dez bancas; entrada-base R$ 10; WIN de sequência fechada reduz 1 gale, LOSS aumenta 1; máximo 10, multiplicador 2x; sem stops."
+            "faixas_bancas": "Dez bancas; entrada-base R$ 10; WIN de sequência fechada reduz 1 gale, LOSS aumenta 1; máximo 10, multiplicador 2x; sem stops.",
             "bancas_sinal_ativas": list(BANCAS_SINAL),
             "filtros_sinais": assertividade_filtros["filtros"],
             "filtro_lider": assertividade_filtros["filtro_lider"],

@@ -192,15 +192,15 @@ BOOTSTRAP_GALE_PROGRESS = env_int("BOOTSTRAP_GALE_PROGRESS", 0, 0, MAX_GALES)
 BOOTSTRAP_PERDAS_DESDE_GALE = env_int("BOOTSTRAP_PERDAS_DESDE_GALE", 0, 0, PERDAS_PARA_AUMENTAR_GALE - 1)
 STOP_WIN_PERCENTUAL = Decimal("0.00")
 STOP_WIN_BANCA_BRL = 0.00
-RECUPERACAO_PERCENTUAL = 0.0
+RECUPERACAO_PERCENTUAL = 1.0
 PRE_STOP_LOSS_BRL = Decimal("0.00")
 PRE_STOP_LOSS_PERCENTUAL = Decimal("0.00")
 PORTFOLIO_EXPIRY_GRACE_SECONDS = 300
 QTD_BANCAS = 10
 QTD_BANCAS_SINAL = 10
-ENTRADA_BASE_BRL = 10.00
+ENTRADA_BASE_BRL = 2.00
 EXPOSICAO_MAXIMA_SINAL_BRL = ENTRADA_BASE_BRL * sum(MULTIPLICADORES_POR_BANCA["BANCA 1"] ** nivel for nivel in range(MAX_GALES + 1))
-ENTRADA_COMPARTILHADA_INICIAL_BRL = 10.00
+ENTRADA_COMPARTILHADA_INICIAL_BRL = 2.00
 ENTRADA_PERCENTUAL = 0.00
 entrada_compartilhada_total_brl = ENTRADA_COMPARTILHADA_INICIAL_BRL
 entrada_base_atual_brl = ENTRADA_BASE_BRL
@@ -1881,7 +1881,6 @@ def atualizar_progressao_gale(banca, gales_da_sequencia, resultado, nivel_final)
             proximo = max(GALES_MINIMOS, atual - 1)
         else:
             proximo = atual
-        dados["entrada_proxima_brl"] = ENTRADA_BASE_BRL
         dados["gale_progression_level"] = proximo
         dados["gale_atual"] = 0
         dados["gales_reativos"] = proximo
@@ -2020,7 +2019,10 @@ def prejuizo_banca_atual(banca):
 
 def recuperacao_pendente_total():
     with estado_lock:
-        return max(0, int(divida_recuperacao_compartilhada_centavos)) / 100
+        return round(sum(
+            max(0.0, float(estado_frentes[banca].get("recuperacao_pendente", 0.0)))
+            for banca in BANCAS_SINAL
+        ), 2)
 
 
 def recuperacao_pendente_banca(banca):
@@ -2054,7 +2056,9 @@ def calcular_alvo_recuperacao(prejuizo):
 
 
 def calcular_entrada_recuperacao(perda_anterior, payout_liquido, saldo=None, lucro_alvo=None):
-    raise RuntimeError("Recuperação desativada nesta estratégia.")
+    """Usa a entrada base mais 100% da dívida individual acumulada."""
+    del payout_liquido, saldo, lucro_alvo
+    return round(ENTRADA_BASE_BRL + calcular_alvo_recuperacao(perda_anterior), 2)
 
 
 def obter_limite_pre_stop_loss_conta(saldo=None):
@@ -2117,7 +2121,6 @@ def reiniciar_gestao_banca_apos_pre_stop(banca, perda_operacao):
             dados["gales_reativos"] = GALES_FIXOS
             dados["entradas_recuperacao_restantes"] = 0
             dados["recuperacao_estendida"] = False
-            dados["entrada_proxima_brl"] = ENTRADA_BASE_BRL
             dados["lucro_ciclo_stop_win_brl"] = 0.0
         pre_stop_loss_base_resultado_centavos = resultado_global_centavos
         divida_recuperacao_compartilhada_centavos = 0
@@ -2221,6 +2224,11 @@ def snapshot_gestao_global():
             banca: round(float(estado_frentes[banca].get("resultado_liquido", 0.0)), 2)
             for banca in BANCAS_SINAL
         }
+        recuperacao_por_banca = {
+            banca: round(max(0.0, float(estado_frentes[banca].get("recuperacao_pendente", 0.0))), 2)
+            for banca in BANCAS_SINAL
+        }
+        recuperacao_total = round(sum(recuperacao_por_banca.values()), 2)
         assertividade_por_banca = {
             banca: taxa_banca_real(banca) for banca in BANCAS_SINAL
         }
@@ -2268,12 +2276,12 @@ def snapshot_gestao_global():
             "perdas_brutas_banca1_brl": 0.0,
             "perdas_brutas_bancas_sinal_brl": 0.0,
             "resultado_liquido_recuperacao_brl": 0.0,
-            "recuperacao_pendente_global": 0.0,
+            "recuperacao_pendente_global": recuperacao_total,
             "divida_recuperacao_compartilhada_brl": 0.0,
             "modo_recuperacao_compartilhada": False,
             "limiar_ativacao_recuperacao_brl": 0.0,
-            "recuperacao_pendente_por_banca": {banca: 0.0 for banca in BANCAS_SINAL},
-            "recuperacoes_em_curso": [],
+            "recuperacao_pendente_por_banca": recuperacao_por_banca,
+            "recuperacoes_em_curso": [banca for banca, valor in recuperacao_por_banca.items() if valor > 0],
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
             "regra_gales": "Por banca: sequência fechada em WIN reduz 1 gale (mínimo 0); em LOSS aumenta 1 (máximo 10); empate mantém; multiplicador 2x.",
@@ -2284,7 +2292,7 @@ def snapshot_gestao_global():
             "direcao_por_banca": direcao_por_banca,
             "recuperacao_por_dobra": False,
             "recuperacao_compartilhada": False,
-            "recuperacao_percentual": 0.0,
+            "recuperacao_percentual": RECUPERACAO_PERCENTUAL,
             "pre_stop_loss_brl": obter_limite_pre_stop_loss_brl(ultimo_saldo_demo),
             "assertividade_global": taxa_global_janela_real(),
             "wins_ciclo_assertividade": placar_global_janela_real()[0],
@@ -2334,7 +2342,7 @@ def marcar_envio_indeterminado(banca, ativo, nivel, valor, motivo):
 
 
 def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
-    """Envia a entrada inicial ou um dos dez gales com multiplicador x3."""
+    """Envia a entrada inicial ou um dos gales configurados com multiplicador x2."""
     global entradas_globais_aceitas, ultimo_saldo_demo
     with contador_entrada_lock:
         with estado_lock:
@@ -2375,10 +2383,12 @@ def enviar_ordem_gerida(banca, ativo, direcao, expiracao, nivel=0):
                     pair_id = estado_frentes[banca].get("pair_id")
                     pair = pares_compartilhados.get(pair_id, {})
                     entrada_total_brl = float(pair.get("entrada_total_brl", entrada_compartilhada_total_brl))
-                    entrada_brl = float(pair.get("entradas_por_banca", {}).get(banca, ENTRADA_BASE_BRL))
+                    entrada_brl = float(pair.get("entradas_por_banca", {}).get(
+                        banca, estado_frentes[banca].get("entrada_proxima_brl", ENTRADA_BASE_BRL)
+                    ))
                 base_para_entrada = converter_brl_para_conta(entrada_brl, api)
                 prejuizo_aplicado = float(pair.get("prejuizo_por_banca", {}).get(
-                    banca, obter_parcela_divida_compartilhada_brl(banca)
+                    banca, float(estado_frentes[banca].get("prejuizo_acumulado", 0.0))
                 ))
                 log.info(
                     "ENTRADA GERENCIADA | banca=%s | modo=%s | alocacao_total=R$ %.2f | "
@@ -2613,7 +2623,7 @@ def registrar_resultado_entrada_compartilhada(pair_id, banca, resultado_centavos
         pares_compartilhados.pop(pair_id, None)
 
 def finalizar_operacao_global(banca):
-    """Fecha a operação individual e mantém a entrada fixa em R$ 10."""
+    """Fecha a sequência da banca e prepara a próxima entrada com recuperação individual."""
     global resultado_global_centavos, vitorias_progressao, perdas_progressao
     global perdas_brutas_bancas_sinal_centavos, resultado_liquido_recuperacao_centavos
     global divida_recuperacao_compartilhada_centavos, sinais_perdedores_pendentes
@@ -2634,7 +2644,6 @@ def finalizar_operacao_global(banca):
             except Exception as erro:
                 log.error("RESULTADO DA BANCA SEM CONVERSAO | banca=%s | tipo=%s", banca, type(erro).__name__)
                 resultado_operacao_brl_centavos = resultado_operacao
-            dados["entrada_proxima_brl"] = ENTRADA_BASE_BRL
             dados["lucro_ciclo_stop_win_brl"] = round(
                 float(dados.get("lucro_ciclo_stop_win_brl", 0.0))
                 + resultado_operacao_brl_centavos / 100,
@@ -2661,12 +2670,14 @@ def finalizar_operacao_global(banca):
             local = em_centavos(dados["resultado_liquido"]) + resultado_operacao
             dados["resultado_liquido"] = local / 100
             dados["prejuizo_acumulado"] = max(0, -local) / 100
-            divida_recuperacao_compartilhada_centavos = em_centavos(
-                saldo_negativo_sessao_brl_locked()
+            dados["recuperacao_pendente"] = float(dados["prejuizo_acumulado"])
+            dados["entrada_proxima_brl"] = round(
+                ENTRADA_BASE_BRL + float(dados["prejuizo_acumulado"]), 2
             )
-            compartilhada_por_banca = recuperacao_compartilhada_por_banca_locked()
-            dados["recuperacao_pendente"] = compartilhada_por_banca[banca]
-            dados["em_recuperacao"] = divida_recuperacao_compartilhada_centavos > 0
+            dados["entrada_atual"] = converter_brl_para_conta(
+                dados["entrada_proxima_brl"], api
+            )
+            dados["em_recuperacao"] = dados["prejuizo_acumulado"] > 0
             if dados["em_recuperacao"]:
                 recuperacoes_em_curso.add(banca)
             else:
@@ -2701,7 +2712,9 @@ def finalizar_operacao_global(banca):
             registrar_operacao_fechada_assertividade(banca)
 
         operacoes_ativas.pop(banca)
-        estado_frentes[banca]["em_recuperacao"] = divida_recuperacao_compartilhada_centavos > 0
+        estado_frentes[banca]["em_recuperacao"] = (
+            float(estado_frentes[banca].get("prejuizo_acumulado", 0.0)) > 0
+        )
         if estado_frentes[banca]["em_recuperacao"]:
             recuperacoes_em_curso.add(banca)
         else:

@@ -3500,7 +3500,7 @@ def home():
 
         "distribuicao":
             (
-                Até dez bancas operam sinais diferentes em paralelo; progressão independente, até 10 gales 2x e sem stops: "
+                "Até dez bancas operam sinais diferentes em paralelo; progressão independente, até 10 gales 2x e sem stops: "
                 + "; ".join(
                     f"{banca} = {' · '.join(f'M{tf}' for tf in TIMEFRAME_POR_BANCA[banca])}"
                     for banca in BANCAS

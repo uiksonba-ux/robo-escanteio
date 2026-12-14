@@ -715,9 +715,9 @@ def conectar():
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
             "💰 Entrada fixa de R$ 2\n"
             "🔄 A entrada permanece fixa em R$ 2 após WIN ou LOSS\n"
-            "🛑 Entrada + 10 gales com multiplicador x3\n"
+            "🛑 Sem stop loss e sem stop win\n"
             "🏁 Sem stop win\n"
-            "🛡 Pré-stop loss de 50% do saldo atual; reinicia o ciclo e continua\n"
+            "💵 Entrada fixa de R$ 10; sem gale\n"
             "⏳ Aguardar o vencimento do contrato para liquidar"
         )
         return True
@@ -2049,7 +2049,7 @@ def calcular_entrada_recuperacao(perda_anterior, payout_liquido, saldo=None, luc
 
 
 def obter_limite_pre_stop_loss_conta(saldo=None):
-    """Calcula 50% do saldo atual da conta PRACTICE."""
+    """Calcula o limite configurado de perda; zero desativa o pré-stop."""
     try:
         referencia = saldo if saldo is not None else ultimo_saldo_demo
         valor = Decimal(str(referencia))
@@ -2064,7 +2064,7 @@ def obter_limite_pre_stop_loss_conta(saldo=None):
 
 
 def obter_limite_pre_stop_loss_brl(saldo=None):
-    """Converte o limite de 50% do saldo atual para reais para exibição."""
+    """Converte o limite de perda configurado para reais para exibição."""
     try:
         limite_conta = obter_limite_pre_stop_loss_conta(saldo)
         return float(converter_conta_para_brl(limite_conta, api))
@@ -2267,7 +2267,7 @@ def snapshot_gestao_global():
             "recuperacoes_em_curso": [],
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "Entrada fixa de R$ 2 mais 10 gales fixos com multiplicador x3; o próximo sinal volta à entrada de R$ 2.",
+            "regra_gales": "Sem gale; entrada fixa de R$ 10 por banca.",
             "gales_sem_limite": False,
             "max_gales_por_banca": {banca: GALES_FIXOS for banca in BANCAS_SINAL},
             "multiplicador_gale": multiplicador,
@@ -2293,7 +2293,7 @@ def snapshot_gestao_global():
             "quantidade_bancas": len(BANCAS_SINAL),
             "quantidade_bancas_sinal_ativas": len(BANCAS_SINAL),
             "faixa_lucro_percentual_atual": round(percentual_lucro_atual_locked() * 100, 2),
-            "faixas_bancas": "Banca única, entrada fixa de R$ 2, 10 gales x3, sem stop win.",
+            "faixas_bancas": "Dez bancas virtuais, R$ 10 fixos por entrada, sem gale, stop win ou stop loss.",
             "bancas_sinal_ativas": list(BANCAS_SINAL),
             "filtros_sinais": assertividade_filtros["filtros"],
             "filtro_lider": assertividade_filtros["filtro_lider"],
@@ -2301,14 +2301,14 @@ def snapshot_gestao_global():
             "filtros_minimo_amostras": FILTROS_MIN_AMOSTRAS,
             "pre_stop_loss_conta": obter_limite_pre_stop_loss_conta(ultimo_saldo_demo),
             "pre_stop_loss_percentual": float(PRE_STOP_LOSS_PERCENTUAL * 100),
-            "pre_stop_loss_tipo": "percentual_saldo_atual",
-            "regra_pre_stop_loss": "Pré-stop loss de 50% do saldo atual, recalculado. Ao atingir, reinicia o ciclo em R$ 2 e o robô continua operando.",
+            "pre_stop_loss_tipo": "desativado",
+            "regra_pre_stop_loss": "Stop loss desativado.",
             "multiplicadores_por_gales": {str(n): multiplicador for n in range(GALES_FIXOS + 1)},
             "envio_indeterminado": dict(next(iter(envios_indeterminados.values())) if envios_indeterminados else {}) or None,
             "envios_indeterminados": [dict(item) for item in envios_indeterminados.values()],
             "envios_indeterminados_count": len(envios_indeterminados),
             "ordens_pendentes": len(ordens_pendentes),
-            "ciclos": "Entrada fixa de R$ 2 em toda sequência; sem stop win; ao atingir o pré-stop, o ciclo é zerado e continua.",
+            "ciclos": "Cada banca usa entrada fixa de R$ 10, sem gale e sem limites de stop win ou stop loss.",
             "regra_recuperacao": "Recuperação desativada.",
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,
@@ -3715,11 +3715,11 @@ log.info(
 )
 
 log.info(
-    "ENTRADA FIXA = R$ 2,00; 10 gales x3; sem stop win; pré-stop loss de 50% do saldo atual, reinicia o ciclo e continua."
+    "ENTRADA FIXA = R$ 10,00 por banca; dez sinais simultâneos; sem gale; sem stop win ou stop loss."
 )
 
 log.info(
-    "GERENCIAMENTO | uma banca; entrada fixa R$ 2; 10 gales x3; sem stop win; pré-stop loss 50%% do saldo atual; reinicia e continua | TIMEFRAMES: %s",
+    "GERENCIAMENTO | dez bancas simultâneas; entrada fixa R$ 10; sem gale e sem stops | TIMEFRAMES: %s",
     " · ".join("M%s" % timeframe for timeframe in sorted(TIMEFRAMES))
 )
 
@@ -3729,7 +3729,7 @@ log.info(
 )
 
 log.info(
-    "DISTRIBUICAO = uma banca, um sinal por vez; entrada fixa R$ 2; 10 gales x3; pré-stop loss 50%; reinicia e continua; sem stop win"
+    "DISTRIBUICAO = dez bancas virtuais; até dez sinais/ativos diferentes em paralelo; R$ 10 cada; sem gale e sem stops"
 )
 
 log.info(

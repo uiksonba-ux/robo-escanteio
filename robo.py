@@ -2276,7 +2276,7 @@ def snapshot_gestao_global():
             "recuperacoes_em_curso": [],
             "entradas_globais_aceitas": entradas_globais_aceitas,
             "reinicializacao_gales_por_contagem": False,
-            "regra_gales": "Por banca: sequência fechada em WIN reduz 1 gale (mínimo 0); em LOSS aumenta 1 (máximo 10); empate mantém; multiplicador 2x."
+            "regra_gales": "Por banca: sequência fechada em WIN reduz 1 gale (mínimo 0); em LOSS aumenta 1 (máximo 10); empate mantém; multiplicador 2x.",
             "gales_sem_limite": False,
             "max_gales_por_banca": {banca: MAX_GALES for banca in BANCAS_SINAL},
             "multiplicador_gale": multiplicador,

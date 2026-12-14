@@ -1232,22 +1232,32 @@ def analisar(candles, ativo=None, timeframe=None):
             "previsoes": previsoes,
         }
 
-        if any(len(filtros_resultados[nome]) < FILTROS_MIN_AMOSTRAS for nome in FILTROS_NOMES):
-            return None
-        candidatos = []
+        todos_candidatos = []
+        candidatos_preferidos = []
         for nome in FILTROS_NOMES:
-            assertividade = sum(filtros_resultados[nome]) / len(filtros_resultados[nome])
             direcao = previsoes[nome]
-            if direcao not in {"call", "put"} or assertividade < FILTROS_ACERTO_MINIMO:
+            if direcao not in {"call", "put"}:
                 continue
-            candidatos.append({
+            amostras = list(filtros_resultados[nome])
+            assertividade_real = (
+                sum(amostras) / len(amostras) if amostras else 0.5
+            )
+            amostras_maduras = len(amostras) >= FILTROS_MIN_AMOSTRAS
+            assertividade = assertividade_real if amostras_maduras else 0.5
+            candidato = {
                 "direcao": direcao,
                 "score": int(round(assertividade * 100)),
                 "oposto": int(round((1 - assertividade) * 100)),
                 "filtro": nome,
                 "assertividade_filtro": round(assertividade * 100, 2),
-                "amostras_filtro": len(filtros_resultados[nome]),
-            })
+                "amostras_filtro": len(amostras),
+            }
+            todos_candidatos.append(candidato)
+            if amostras_maduras and assertividade_real >= FILTROS_ACERTO_MINIMO:
+                candidatos_preferidos.append(candidato)
+        # Prioriza filtros maduros acima do limite; se nenhum atingir o limite,
+        # mantém o scanner operando pelo melhor sinal disponível.
+        candidatos = candidatos_preferidos or todos_candidatos
         candidatos.sort(key=lambda item: (-item["assertividade_filtro"], item["filtro"]))
         if not candidatos:
             return None
@@ -3762,7 +3772,7 @@ log.info(
 )
 
 log.info(
-    "GERENCIAMENTO | dez bancas; base R$ 2 + recuperação individual 100%; 0–10 gales progressivos; multiplicador 2x; sem stops | TIMEFRAMES: %s",
+    "GERENCIAMENTO | dez bancas; base R$ 2 + recuperação individual 100%%; 0–10 gales progressivos; multiplicador 2x; sem stops | TIMEFRAMES: %s",
     " · ".join("M%s" % timeframe for timeframe in sorted(TIMEFRAMES))
 )
 

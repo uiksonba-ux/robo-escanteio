@@ -2317,7 +2317,7 @@ def snapshot_gestao_global():
             "envios_indeterminados": [dict(item) for item in envios_indeterminados.values()],
             "envios_indeterminados_count": len(envios_indeterminados),
             "ordens_pendentes": len(ordens_pendentes),
-            "ciclos": "Cada banca usa entrada-base de R$ 10; gale atualiza após o resultado líquido da sequência fechada; sem limites de stop win ou stop loss."
+            "ciclos": "Cada banca usa entrada-base de R$ 10; gale atualiza após o resultado líquido da sequência fechada; sem limites de stop win ou stop loss.",
             "regra_recuperacao": "Recuperação desativada.",
             "wins_progressao": vitorias_progressao,
             "losses_progressao": perdas_progressao,

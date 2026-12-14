@@ -2804,9 +2804,9 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao, filtro=Non
             f"📈 Análise M{timeframe_analise} / Digital M{expiracao}\n"
             f"🔥 Filtro: {filtro or 'N/A'} | acerto observado: {score}%\n"
             f"💵 Entrada inicial: R$ {contexto['entrada_brl']:.2f}\n"
-            f"🔄 Sem gale\n"
+            f"🔄 Gales nesta sequência: {gales} | multiplicador 2x\n"
             "🔀 Cada banca acompanha um sinal diferente.\n"
-            "📌 Entrada fixa de R$ 10; sem recuperação.\n"
+            f"📌 Entrada-base R$ 10; sem recuperação.\n"
             "🛑 Sem stop win e sem stop loss.\n"
             "⏳ Aguardar o vencimento do contrato. IQ Option PRACTICE"
         )

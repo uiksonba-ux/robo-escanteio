@@ -19,7 +19,7 @@ from iq_option_client import IQOptionClient
 # VERSÃO
 # ============================================================
 
-VERSAO = "BASKARAIDO-IQ-PRACTICE-SINGLE-FIXED-ENTRY-10-GALES-PRE-STOP-LOSS"
+VERSAO = "BASKARAIDO-IQ-PRACTICE-10-BANKS-FIXED-10-NO-GALE-NO-STOPS"
 
 app = Flask(__name__)
 
@@ -177,16 +177,16 @@ TEMPO_BLOQUEIO = env_int(
 
 ENTRADA_MINIMA = 2.00
 
-MULTIPLICADOR_GALE = 3.0
-PERCENTUAL_ENTRADA_PRINCIPAL = env_float("ENTRADA_PERCENTUAL", 0.01, 0.0)
-MULTIPLICADORES_POR_GALES = {nivel: 3.0 for nivel in range(11)}
-MULTIPLICADORES_POR_BANCA = {f"BANCA {i}": 3.0 for i in range(1, 2)}
+MULTIPLICADOR_GALE = 1.0
+PERCENTUAL_ENTRADA_PRINCIPAL = env_float("ENTRADA_PERCENTUAL", 0.0, 0.0)
+MULTIPLICADORES_POR_GALES = {0: 1.0}
+MULTIPLICADORES_POR_BANCA = {f"BANCA {i}": 1.0 for i in range(1, 11)}
 RECUPERACAO_ATE_WIN = False
-GALES_FIXOS = 10
+GALES_FIXOS = 0
 GALES_INICIAIS = 0
 GALES_MINIMOS = 0
-GALES_POR_CICLO = 10
-MAX_GALES = 10
+GALES_POR_CICLO = 0
+MAX_GALES = 0
 PERDAS_PARA_AUMENTAR_GALE = 2
 BOOTSTRAP_GALE_PROGRESS = env_int("BOOTSTRAP_GALE_PROGRESS", 0, 0, MAX_GALES)
 BOOTSTRAP_PERDAS_DESDE_GALE = env_int("BOOTSTRAP_PERDAS_DESDE_GALE", 0, 0, PERDAS_PARA_AUMENTAR_GALE - 1)
@@ -194,14 +194,14 @@ STOP_WIN_PERCENTUAL = Decimal("0.00")
 STOP_WIN_BANCA_BRL = 0.00
 RECUPERACAO_PERCENTUAL = 0.0
 PRE_STOP_LOSS_BRL = Decimal("0.00")
-PRE_STOP_LOSS_PERCENTUAL = Decimal("0.50")
+PRE_STOP_LOSS_PERCENTUAL = Decimal("0.00")
 PORTFOLIO_EXPIRY_GRACE_SECONDS = 300
-QTD_BANCAS = 1
-QTD_BANCAS_SINAL = 1
-ENTRADA_BASE_BRL = 2.00
+QTD_BANCAS = 10
+QTD_BANCAS_SINAL = 10
+ENTRADA_BASE_BRL = 10.00
 EXPOSICAO_MAXIMA_SINAL_BRL = ENTRADA_BASE_BRL * sum(MULTIPLICADORES_POR_BANCA["BANCA 1"] ** nivel for nivel in range(MAX_GALES + 1))
-ENTRADA_COMPARTILHADA_INICIAL_BRL = 2.00
-ENTRADA_PERCENTUAL = 0.01
+ENTRADA_COMPARTILHADA_INICIAL_BRL = 10.00
+ENTRADA_PERCENTUAL = 0.00
 entrada_compartilhada_total_brl = ENTRADA_COMPARTILHADA_INICIAL_BRL
 entrada_base_atual_brl = ENTRADA_BASE_BRL
 entrada_compartilhada_inicializada = False
@@ -277,7 +277,7 @@ def converter_conta_para_brl(valor_conta, cliente=None):
 
 
 def calcular_entrada_principal_brl(saldo_conta=None, cliente=None):
-    """A entrada inicial fixa desta estratégia é R$ 2 por banca."""
+    """A entrada inicial fixa desta estratégia é R$ 10 por banca."""
     del saldo_conta, cliente
     return float(ENTRADA_BASE_BRL)
 
@@ -337,7 +337,7 @@ TIMEFRAMES = {
 # BANCAS
 # ============================================================
 
-BANCAS_SINAL = [f"BANCA {i}" for i in range(1, 2)]
+BANCAS_SINAL = [f"BANCA {i}" for i in range(1, 11)]
 BANCA_PRINCIPAL = BANCAS_SINAL[0]
 BANCA_RECUPERACAO = None
 BANCAS = BANCAS_SINAL
@@ -710,7 +710,7 @@ def conectar():
             "🧪 Corretora: IQ Option | Conta: PRACTICE confirmada\n"
             f"💰 Saldo PRACTICE: {saldo:.2f} {moeda}\n"
             f"💵 Entrada principal: R$ {calcular_entrada_principal_brl(saldo, nova):.2f} ({entrada:.2f} {moeda})\n"
-            "🏦 Uma banca operando um sinal por vez\n"
+            "🏦 Dez bancas virtuais, uma entrada por ativo/sinal\n"
             f"⏱ {' · '.join(f'M{tf}' for tf in sorted(TIMEFRAMES))} | Opções digitais CALL/PUT\n"
             f"📊 Ativos de moeda autorizados: {len(ativos)}\n"
             "💰 Entrada fixa de R$ 2\n"
@@ -1870,7 +1870,7 @@ def registrar_loss(
 
 
 def atualizar_progressao_gale(banca, gales_da_sequencia, resultado, nivel_final):
-    """Mantém dez gales fixos com o multiplicador configurado."""
+    """Mantém a entrada fixa sem progressão de gale."""
     del gales_da_sequencia, nivel_final
     with estado_lock:
         dados = estado_frentes[banca]
@@ -2604,7 +2604,7 @@ def registrar_resultado_entrada_compartilhada(pair_id, banca, resultado_centavos
         pares_compartilhados.pop(pair_id, None)
 
 def finalizar_operacao_global(banca):
-    """Fecha a sequência e mantém a entrada fixa em R$ 2."""
+    """Fecha a operação individual e mantém a entrada fixa em R$ 10."""
     global resultado_global_centavos, vitorias_progressao, perdas_progressao
     global perdas_brutas_bancas_sinal_centavos, resultado_liquido_recuperacao_centavos
     global divida_recuperacao_compartilhada_centavos, sinais_perdedores_pendentes
@@ -2745,7 +2745,7 @@ def aguardar_resultado_confirmado(order_id):
 
 
 def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao, filtro=None):
-    """Executa um sinal e seus gales na direção original, limitado pelo saldo disponível."""
+    """Executa uma entrada digital sem gale, limitada pelo saldo disponível."""
     ativo = str(ativo).strip().upper()
     with estado_lock:
         dados = estado_frentes[banca]
@@ -2763,7 +2763,7 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao, filtro=Non
         gales = int(contexto.get("gales", GALES_INICIAIS))
         log.info(
             "GESTAO | banca=%s | operação=%s | entrada_base=R$ %.2f | gales_na_sequencia=%s | "
-            "multiplicador=x%.1f | 10 gales fixos x3 | conta=PRACTICE",
+            "multiplicador=x%.1f | sem gale | conta=PRACTICE",
             banca, contexto["numero"], float(contexto["entrada_brl"]),
             gales, float(contexto.get("multiplicador", multiplicador_por_banca(banca))),
         )
@@ -2795,10 +2795,10 @@ def ciclo(banca, ativo, direcao, score, timeframe_analise, expiracao, filtro=Non
             f"📈 Análise M{timeframe_analise} / Digital M{expiracao}\n"
             f"🔥 Filtro: {filtro or 'N/A'} | acerto observado: {score}%\n"
             f"💵 Entrada inicial: R$ {contexto['entrada_brl']:.2f}\n"
-            f"🔄 Entrada + {gales} gales x{contexto.get('multiplicador', multiplicador_por_banca(banca)):.0f}\n"
-            "🔁 Os gales mantêm a direção do sinal real.\n"
-            "📊 Após WIN, a próxima entrada será a entrada anterior + lucro líquido; sequência LOSS retorna a R$ 2.\n"
-            "🏁 Sem stop win. Entrada fixa de R$ 2.\n"
+            f"🔄 Sem gale\n"
+            "🔀 Cada banca acompanha um sinal diferente.\n"
+            "📌 Entrada fixa de R$ 10; sem recuperação.\n"
+            "🛑 Sem stop win e sem stop loss.\n"
             "⏳ Aguardar o vencimento do contrato. IQ Option PRACTICE"
         )
 
@@ -3491,7 +3491,7 @@ def home():
 
         "distribuicao":
             (
-                "Uma banca opera um ativo/sinal por vez; sem recuperação: "
+                "Até dez bancas operam ativos/sinais diferentes em paralelo; sem gale nem stops: "
                 + "; ".join(
                     f"{banca} = {' · '.join(f'M{tf}' for tf in TIMEFRAME_POR_BANCA[banca])}"
                     for banca in BANCAS

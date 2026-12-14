@@ -1144,7 +1144,7 @@ def agrupar_candles(candles, minutos):
 FILTROS_NOMES = ("TENDENCIA_EMA", "MOMENTUM_RSI", "MACD_MOMENTO")
 FILTROS_MIN_AMOSTRAS = 20
 FILTROS_JANELA = 100
-FILTROS_ACERTO_MINIMO = 0.55
+FILTROS_ACERTO_MINIMO = 0.50
 filtros_resultados = {nome: deque(maxlen=FILTROS_JANELA) for nome in FILTROS_NOMES}
 filtros_pendentes = {}
 
@@ -2942,31 +2942,50 @@ def reservar_bancas_sinais(ativo, candidatos, timeframe, expiracao):
     with estado_lock:
         if pre_stop_loss_pendente is not None or ativo in ativos_em_uso:
             return {}
-        banca = next(
-            (nome for nome in BANCAS_SINAL if not _banca_ocupada_locked(nome)),
-            None,
-        )
-        if banca is None:
-            return {}
-        entrada_brl = entrada_por_banca_brl_locked(banca)
-        try:
-            stake_conta = converter_brl_para_conta(entrada_brl, api)
-        except Exception:
-            log.info("SINAL ADIADO | motivo=conversao_entrada_indisponivel")
+        bancas_livres = [
+            nome for nome in BANCAS_SINAL if not _banca_ocupada_locked(nome)
+        ]
+        if not bancas_livres:
             return {}
         comprometido = sum(float(v) for v in reservas_pendentes.values())
         disponivel = max(0.0, saldo_conta - comprometido)
         perda_atual_centavos = prejuizo_global_conta_centavos_locked()
-        bloqueio_pre_stop = pre_stop_loss_atingido(
-            perda_atual_centavos / 100, stake_conta, saldo_conta
-        )
-        if not bloqueio_pre_stop and (
-            stake_conta > disponivel + 1e-9
-            or stake_conta + 1e-9 < minimo_conta
-        ):
+        for banca_candidata in bancas_livres:
+            entrada_candidata_brl = entrada_por_banca_brl_locked(banca_candidata)
+            try:
+                stake_candidato = converter_brl_para_conta(entrada_candidata_brl, api)
+            except Exception:
+                log.info(
+                    "SINAL ADIADO | motivo=conversao_entrada_indisponivel | banca=%s",
+                    banca_candidata,
+                )
+                continue
+            if pre_stop_loss_atingido(
+                perda_atual_centavos / 100, stake_candidato, saldo_conta
+            ):
+                banca = banca_candidata
+                entrada_brl = entrada_candidata_brl
+                stake_conta = stake_candidato
+                bloqueio_pre_stop = True
+                break
+            if stake_candidato + 1e-9 < minimo_conta:
+                continue
+            if stake_candidato > disponivel + 1e-9:
+                log.warning(
+                    "SINAL ADIADO | motivo=saldo_insuficiente | banca=%s | "
+                    "entrada_brl=%.2f | disponivel_conta=%.2f",
+                    banca_candidata, entrada_candidata_brl, disponivel,
+                )
+                continue
+            banca = banca_candidata
+            entrada_brl = entrada_candidata_brl
+            stake_conta = stake_candidato
+            break
+        if banca is None:
             log.warning(
-                "SINAL ADIADO | motivo=saldo_insuficiente | banca=%s | entrada_brl=%.2f | disponivel_conta=%.2f",
-                banca, entrada_brl, disponivel,
+                "SINAL ADIADO | motivo=nenhuma_banca_cabe_no_saldo | "
+                "saldo=%.2f | comprometido=%.2f | bancas_livres=%s",
+                saldo_conta, comprometido, len(bancas_livres),
             )
             return {}
         if not bloqueio_pre_stop:
@@ -2977,7 +2996,9 @@ def reservar_bancas_sinais(ativo, candidatos, timeframe, expiracao):
                 "membros": [banca],
                 "entrada_total_brl": entrada_brl,
                 "entradas_por_banca": {banca: entrada_brl},
-                "prejuizo_por_banca": {banca: 0.0},
+                "prejuizo_por_banca": {
+                    banca: float(estado_frentes[banca].get("prejuizo_acumulado", 0.0))
+                },
                 "modo": "sinal_independente",
                 "filtro_por_banca": {banca: candidato.get("filtro")},
                 "resultados": {},
@@ -2994,8 +3015,8 @@ def reservar_bancas_sinais(ativo, candidatos, timeframe, expiracao):
                 pair_id=pair_id,
                 entrada_compartilhada_total_brl=entrada_brl,
                 entrada_atual=stake_conta,
-                recuperacao_pendente=0.0,
-                em_recuperacao=False,
+                recuperacao_pendente=float(estado_frentes[banca].get("prejuizo_acumulado", 0.0)),
+                em_recuperacao=float(estado_frentes[banca].get("prejuizo_acumulado", 0.0)) > 0,
             )
             reservas_pendentes[banca] = stake_conta
             ativos_em_uso.add(ativo)
@@ -3737,11 +3758,11 @@ log.info(
 )
 
 log.info(
-    "ENTRADA-BASE = R$ 10,00 por banca; dez sinais simultâneos; gale inicial 0; WIN fechado reduz 1, LOSS fechado aumenta 1; máximo 10; multiplicador 2x; sem stop win ou stop loss."
+    "ENTRADA-BASE = R$ 2,00 por banca + recuperação individual de 100%; dez sinais diferentes; gale inicial 0; WIN reduz 1, LOSS aumenta 1; máximo 10; multiplicador 2x; sem stops."
 )
 
 log.info(
-    "GERENCIAMENTO | dez bancas; base R$ 10; 0–10 gales progressivos por resultado fechado; multiplicador 2x; sem stops | TIMEFRAMES: %s",
+    "GERENCIAMENTO | dez bancas; base R$ 2 + recuperação individual 100%; 0–10 gales progressivos; multiplicador 2x; sem stops | TIMEFRAMES: %s",
     " · ".join("M%s" % timeframe for timeframe in sorted(TIMEFRAMES))
 )
 
@@ -3751,7 +3772,7 @@ log.info(
 )
 
 log.info(
-    "DISTRIBUICAO = dez bancas independentes; até dez sinais diferentes; base R$ 10; gales 0–10 por sequência fechada; multiplicador 2x; sem stops"
+    "DISTRIBUICAO = dez bancas independentes; até dez sinais diferentes; base R$ 2 + recuperação individual 100%; gales 0–10 por sequência fechada; multiplicador 2x; sem stops"
 )
 
 log.info(

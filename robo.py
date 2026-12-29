@@ -382,6 +382,7 @@ blitz_practice_last_check = 0.0
 ativos_blitz_cache = []
 ativos_blitz_cache_at = 0.0
 _blitz_orders = {}
+_blitz_connect_attempt = None
 
 api_lock = threading.RLock()
 connect_lock = threading.Lock()
@@ -741,41 +742,70 @@ def garantir_conexao():
 
 
 def garantir_blitz_practice(force_check=False):
-    """Mantém uma única sessão Cripsy Blitz, sem depender do cliente Digital legado."""
-    global blitz_api, blitz_practice_last_check
+    """Conecta à sessão Blitz em thread limitada; evita travar o worker Gunicorn."""
+    global blitz_api, blitz_practice_last_check, _blitz_connect_attempt
     with blitz_api_lock:
-        try:
-            if blitz_api is not None:
+        if blitz_api is not None:
+            try:
                 if force_check or time.monotonic() - blitz_practice_last_check >= 10:
                     saldo = blitz_api.assert_practice()
                     blitz_practice_last_check = time.monotonic()
                     log.info("SESSAO BLITZ VERIFICADA | conta=PRACTICE | moeda=%s",
                              str(saldo.get("currency", "desconhecida")))
                 return True
-        except Exception as erro:
-            log.warning("SESSAO BLITZ PERDIDA | tipo=%s", type(erro).__name__)
-            try:
-                blitz_api.close()
-            except Exception:
-                pass
-            blitz_api = None
-            blitz_practice_last_check = 0.0
-        try:
-            cliente = IQBlitzAdapter.connect_practice(
-                IQ_EMAIL, IQ_PASSWORD, allow_orders=False
-            )
-            saldo = cliente.assert_practice()
-            blitz_api = cliente
-            blitz_practice_last_check = time.monotonic()
-            log.info("SESSAO BLITZ CONECTADA | conta=PRACTICE | moeda=%s | ordens_habilitadas=false",
-                     str(saldo.get("currency", "desconhecida")))
-            return True
-        except Exception as erro:
-            # Não registrar mensagem upstream: pode conter dados de sessão.
-            log.error("SESSAO BLITZ INDISPONIVEL | tipo=%s", type(erro).__name__)
-            blitz_api = None
-            blitz_practice_last_check = 0.0
+            except Exception as erro:
+                log.warning("SESSAO BLITZ PERDIDA | tipo=%s", type(erro).__name__)
+                try:
+                    blitz_api.close()
+                except Exception:
+                    pass
+                blitz_api = None
+                blitz_practice_last_check = 0.0
+
+        tentativa = _blitz_connect_attempt
+        if tentativa is None:
+            tentativa = {"evento": threading.Event(), "adapter": None, "erro": None}
+            _blitz_connect_attempt = tentativa
+            log.info("SESSAO BLITZ CONEXAO INICIADA | conta=PRACTICE | timeout_seg=25")
+
+            def conectar_blitz():
+                try:
+                    cliente = IQBlitzAdapter.connect_practice(
+                        IQ_EMAIL, IQ_PASSWORD, allow_orders=False
+                    )
+                    saldo = cliente.assert_practice()
+                    tentativa["adapter"] = cliente
+                    tentativa["saldo"] = saldo
+                except Exception as erro:
+                    tentativa["erro"] = type(erro).__name__
+                finally:
+                    tentativa["evento"].set()
+
+            threading.Thread(
+                target=conectar_blitz,
+                daemon=True,
+                name="conexao-iq-blitz-practice",
+            ).start()
+
+    if not tentativa["evento"].wait(25.0):
+        log.error("SESSAO BLITZ TIMEOUT | conta=PRACTICE | tentativa_unica_em_andamento=true")
+        return False
+
+    with blitz_api_lock:
+        if _blitz_connect_attempt is tentativa:
+            _blitz_connect_attempt = None
+        cliente = tentativa.get("adapter")
+        erro = tentativa.get("erro")
+        if cliente is None:
+            log.error("SESSAO BLITZ INDISPONIVEL | tipo=%s",
+                      erro or "falha_sem_detalhe")
             return False
+        blitz_api = cliente
+        blitz_practice_last_check = time.monotonic()
+        saldo = tentativa.get("saldo") or {}
+        log.info("SESSAO BLITZ CONECTADA | conta=PRACTICE | moeda=%s | ordens_habilitadas=false",
+                 str(saldo.get("currency", "desconhecida")))
+        return True
 
 
 def listar_ativos_blitz():

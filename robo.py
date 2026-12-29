@@ -13,13 +13,14 @@ from zoneinfo import ZoneInfo
 
 from flask import Flask, jsonify, request
 from iq_option_client import IQOptionClient
+from blitz_signal import signal_on_third_candle
 
 
 # ============================================================
 # VERSÃO
 # ============================================================
 
-VERSAO = "BASKARAIDO-IQ-PRACTICE-10-BANKS-FIXED-10-NO-GALE-NO-STOPS"
+VERSAO = "BASKARAIDO-IQ-PRACTICE-BLITZ-5S-30S-SINGLE-BANK-PREFLIGHT"
 
 app = Flask(__name__)
 
@@ -196,8 +197,8 @@ RECUPERACAO_PERCENTUAL = 1.0
 PRE_STOP_LOSS_BRL = Decimal("0.00")
 PRE_STOP_LOSS_PERCENTUAL = Decimal("0.00")
 PORTFOLIO_EXPIRY_GRACE_SECONDS = 300
-QTD_BANCAS = 10
-QTD_BANCAS_SINAL = 10
+QTD_BANCAS = 1
+QTD_BANCAS_SINAL = 1
 ENTRADA_BASE_BRL = 2.00
 EXPOSICAO_MAXIMA_SINAL_BRL = ENTRADA_BASE_BRL * sum(MULTIPLICADORES_POR_BANCA["BANCA 1"] ** nivel for nivel in range(MAX_GALES + 1))
 ENTRADA_COMPARTILHADA_INICIAL_BRL = 2.00
@@ -323,7 +324,7 @@ TIMEFRAMES = {
         "quantidade_candles": 120,
         "agrupar_minutos": 1,
     }
-    for timeframe in (1,)
+    for timeframe in (30,)
 }
 
 
@@ -331,7 +332,7 @@ TIMEFRAMES = {
 # BANCAS
 # ============================================================
 
-BANCAS_SINAL = [f"BANCA {i}" for i in range(1, 11)]
+BANCAS_SINAL = ["BANCA 1"]
 BANCA_PRINCIPAL = BANCAS_SINAL[0]
 BANCA_RECUPERACAO = None
 BANCAS = BANCAS_SINAL

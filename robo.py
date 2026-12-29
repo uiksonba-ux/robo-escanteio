@@ -21,7 +21,7 @@ from iq_blitz_client import IQBlitzAdapter, BlitzAdapterError  # legado isolado;
 # VERSÃO
 # ============================================================
 
-VERSAO = "BASKARAIDO-IQ-PRACTICE-DIGITAL-30S-CANDLES-M1-PREFLIGHT"
+VERSAO = "BASKARAIDO-IQ-PRACTICE-DIGITAL-30S-CANDLES-M1-EXECUTOR"
 
 app = Flask(__name__)
 
@@ -287,7 +287,7 @@ def converter_conta_para_brl(valor_conta, cliente=None):
 
 
 def calcular_entrada_principal_brl(saldo_conta=None, cliente=None):
-    """A entrada inicial fixa desta estratégia é R$ 10 por banca."""
+    """A entrada inicial fixa desta estratégia é R$ 2 por banca."""
     del saldo_conta, cliente
     return float(ENTRADA_BASE_BRL)
 
@@ -328,7 +328,7 @@ _TIMEFRAMES_NATIVOS = {1}
 TIMEFRAMES = {
     timeframe: {
         "segundos": 5,
-        "expiracao": 30,
+        "expiracao": 1,
         "granularidade_candles": 5,
         "quantidade_candles": 120,
         "agrupar_minutos": 1,
@@ -3475,7 +3475,7 @@ def supervisor():
             if ultima_telemetria is None or instante - ultima_telemetria >= 60:
                 with estado_lock:
                     log.info("ESTADO EXECUCAO | conta=PRACTICE | habilitada=%s | aceitas=%s | recusadas=%s | wins=%s | losses=%s | pendentes=%s | envios_indeterminados=%s | prejuizo_global=%.2f | recuperacoes_em_curso=%s",
-                             EXECUTAR_ORDENS, stats["ordens_aceitas"], stats["ordens_recusadas"],
+                             bool(EXECUTAR_ORDENS and IQ_DIGITAL_EXECUTAR_ORDENS), stats["ordens_aceitas"], stats["ordens_recusadas"],
                              stats["wins"], stats["losses"], len(ordens_pendentes),
                              bool(envios_indeterminados), prejuizo_global_atual(),
                              sorted(recuperacoes_em_curso))
@@ -3714,7 +3714,7 @@ def home():
 
         "distribuicao":
             (
-                "Até dez bancas operam sinais diferentes em paralelo; progressão independente, até 10 gales 2x e sem stops: "
+                "Uma banca opera Digital M1 com duas velas de 30s na mesma direção; progressão LOSS +2 / WIN -1, até 10 gales x2: "
                 + "; ".join(
                     f"{banca} = {' · '.join(f'M{tf}' for tf in TIMEFRAME_POR_BANCA[banca])}"
                     for banca in BANCAS

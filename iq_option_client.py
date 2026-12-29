@@ -409,6 +409,9 @@ class IQOptionClient:
         return str(symbol or "").upper() in self.get_active_symbols()
 
     def get_candles(self, symbol, granularity, count, end):
+        if granularity == 5:
+            self.start_realtime_candles(symbol, 5, max(120, int(count)))
+            return self.get_realtime_candles(symbol, 5)
         if granularity not in (60, 300, 900) or not 1 <= int(count) <= 500:
             raise IQOptionError("InvalidCandleRequest")
         if not self.is_symbol_tradeable(symbol):

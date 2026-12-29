@@ -117,11 +117,22 @@ class IQBlitzAdapter:
     def wait_result(self, order_id, timeout_secs=90):
         result = self.client.wait_result(str(order_id), float(timeout_secs))
         if isinstance(result, dict):
-            result = result.get("result", result.get("status", result))
-        normalized = str(result).lower()
-        if normalized not in ("win", "loss", "equal"):
-            raise BlitzAdapterError("resultado_blitz_pendente")
-        return normalized
+            if "result" in result:
+                result = result["result"]
+            elif "status" in result:
+                result = result["status"]
+            else:
+                # Serde serializes the Rust enum as {"Win": value}, etc.
+                result = next((key for key in ("Win", "Loss", "Equal", "Pending")
+                               if key in result), result)
+        normalized = str(result).strip().lower()
+        if normalized.startswith("win"):
+            return "win"
+        if normalized.startswith("loss"):
+            return "loss"
+        if normalized.startswith("equal"):
+            return "equal"
+        raise BlitzAdapterError("resultado_blitz_pendente")
 
     def close(self):
         self.client.close()

@@ -838,6 +838,8 @@ def bloquear(
 
 _candles_receptor_lock = threading.Lock()
 
+sinais_blitz_processados = set()
+
 
 def _consultar_candles_correlacionados(cliente, ativo, segundos, quantidade, agora):
     """Usa request_id do canal get-candles; None significa SDK incompatível."""
@@ -935,7 +937,7 @@ def obter_candles(ativo, segundos, quantidade=100):
         for candle in dados:
             try:
                 inicio = int(candle.get("from", 0))
-                if inicio + segundos > agora:
+                if inicio + segundos > agora and segundos != 5:
                     continue
                 candles.append({
                     "from": inicio, "open": float(candle["open"]),
@@ -3168,21 +3170,31 @@ def scanner_timeframe(
                     cfg["quantidade_candles"],
                 )
                 if cfg["agrupar_minutos"] > 1:
-                    candles = agrupar_candles(
-                        candles, cfg["agrupar_minutos"]
-                    )
+                    candles = agrupar_candles(candles, cfg["agrupar_minutos"])
 
-                if len(candles) < 60:
-
-                    time.sleep(
-                        INTERVALO_ENTRE_ATIVOS
-                    )
-
-                    continue
-
-                resultado = analisar(
-                    candles, ativo=ativo, timeframe=timeframe
-                )
+                if timeframe == 30:
+                    if len(candles) < 3:
+                        time.sleep(INTERVALO_ENTRE_ATIVOS)
+                        continue
+                    cliente = api
+                    relogio_iq = getattr(getattr(getattr(cliente, "api", None), "timesync", None), "server_timestamp", None)
+                    agora_sinal = float(relogio_iq) if relogio_iq else time.time()
+                    sinal_blitz = signal_on_third_candle(candles, agora_sinal)
+                    if sinal_blitz is None:
+                        time.sleep(INTERVALO_ENTRE_ATIVOS)
+                        continue
+                    chave_sinal = (ativo, sinal_blitz.third_candle_from)
+                    with estado_lock:
+                        if chave_sinal in sinais_blitz_processados:
+                            continue
+                        sinais_blitz_processados.add(chave_sinal)
+                    resultado = {"candidatos": [{"direcao": sinal_blitz.direction, "score": 100, "filtro": "duas_velas_consecutivas_5s"}]}
+                    log.info("SINAL BLITZ 5S | ativo=%s | direcao=%s | vela3=%s | entrada=30s | PRACTICE", ativo, sinal_blitz.direction, sinal_blitz.third_candle_from)
+                else:
+                    if len(candles) < 60:
+                        time.sleep(INTERVALO_ENTRE_ATIVOS)
+                        continue
+                    resultado = analisar(candles, ativo=ativo, timeframe=timeframe)
 
                 if resultado:
                     for candidato in resultado["candidatos"]:

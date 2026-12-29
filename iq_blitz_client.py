@@ -49,6 +49,28 @@ class IQBlitzAdapter:
             raise BlitzAdapterError("saldo_practice_invalido")
         return balance
 
+    def candles(self, symbol, interval=5, count=120):
+        if int(interval) != 5 or not 3 <= int(count) <= 500:
+            raise BlitzAdapterError("solicitacao_velas_5s_invalida")
+        rows = self.client.candles(
+            symbol=str(symbol).upper(), interval=5, count=int(count)
+        )
+        normalized = []
+        for row in rows or []:
+            if not isinstance(row, dict):
+                continue
+            try:
+                normalized.append({
+                    "from": int(row["from"]),
+                    "open": float(row["open"]),
+                    "close": float(row["close"]),
+                    "max": float(row.get("high", row.get("max"))),
+                    "min": float(row.get("low", row.get("min"))),
+                })
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+        return sorted(normalized, key=lambda item: item["from"])
+
     def blitz_assets(self, seconds=30):
         if int(seconds) != 30:
             raise BlitzAdapterError("duracao_nao_autorizada")
@@ -126,12 +148,24 @@ class IQBlitzAdapter:
                 result = next((key for key in ("Win", "Loss", "Equal", "Pending")
                                if key in result), result)
         normalized = str(result).strip().lower()
+        if isinstance(result, dict):
+            if len(result) != 1:
+                raise BlitzAdapterError("resultado_blitz_invalido")
+            kind, net = next(iter(result.items()))
+            normalized = str(kind).lower()
+            try:
+                net = float(net)
+            except (TypeError, ValueError, OverflowError):
+                raise BlitzAdapterError("resultado_blitz_invalido") from None
+        else:
+            normalized = str(result).strip().lower()
+            net = None
         if normalized.startswith("win"):
-            return "win"
+            return {"status": "win", "net": net}
         if normalized.startswith("loss"):
-            return "loss"
+            return {"status": "loss", "net": net}
         if normalized.startswith("equal"):
-            return "equal"
+            return {"status": "draw", "net": 0.0 if net is None else net}
         raise BlitzAdapterError("resultado_blitz_pendente")
 
     def close(self):

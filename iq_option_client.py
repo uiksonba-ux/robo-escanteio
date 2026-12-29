@@ -117,6 +117,8 @@ class IQOptionClient:
     def close(self):
         with self._lock:
             self._connected = False
+            self._candle_streams.clear()
+            self._payout_subscriptions.clear()
             client, self.api = self.api, None
             if client is not None:
                 try:

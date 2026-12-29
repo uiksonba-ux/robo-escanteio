@@ -741,6 +741,24 @@ def garantir_conexao():
     return conectado() or conectar()
 
 
+def codigo_erro_blitz_seguro(erro):
+    """Traduz erros de login em códigos úteis sem expor mensagens/credenciais."""
+    mensagem = str(erro or "").lower()
+    if "captcha" in mensagem:
+        return "captcha_ou_verificacao_interativa"
+    if "2fa" in mensagem or "two factor" in mensagem or "otp" in mensagem:
+        return "autenticacao_de_dois_fatores"
+    if any(p in mensagem for p in ("credential", "password", "unauthorized", "authentication failed", "invalid login")):
+        return "credenciais_rejeitadas_ou_login"
+    if "timeout" in mensagem or "timed out" in mensagem:
+        return "timeout_do_broker"
+    if any(p in mensagem for p in ("websocket", "tls", "dns", "connection refused", "network")):
+        return "falha_de_rede_ou_websocket"
+    if any(p in mensagem for p in ("practice", "balance", "account")):
+        return "falha_de_conta_ou_saldo"
+    return type(erro).__name__
+
+
 def garantir_blitz_practice(force_check=False):
     """Conecta à sessão Blitz em thread limitada; evita travar o worker Gunicorn."""
     global blitz_api, blitz_practice_last_check, _blitz_connect_attempt
@@ -777,7 +795,7 @@ def garantir_blitz_practice(force_check=False):
                     tentativa["adapter"] = cliente
                     tentativa["saldo"] = saldo
                 except Exception as erro:
-                    tentativa["erro"] = type(erro).__name__
+                    tentativa["erro"] = codigo_erro_blitz_seguro(erro)
                 finally:
                     tentativa["evento"].set()
 
@@ -797,7 +815,7 @@ def garantir_blitz_practice(force_check=False):
         cliente = tentativa.get("adapter")
         erro = tentativa.get("erro")
         if cliente is None:
-            log.error("SESSAO BLITZ INDISPONIVEL | tipo=%s",
+            log.error("SESSAO BLITZ INDISPONIVEL | codigo=%s",
                       erro or "falha_sem_detalhe")
             return False
         blitz_api = cliente

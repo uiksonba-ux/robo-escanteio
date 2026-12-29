@@ -1744,22 +1744,24 @@ def _preparar_envio_v2(cliente, ativo, valor, direcao, expiracao, profit_target=
     metodo = getattr(cliente, "buy_digital_spot_v2", None)
     if not callable(metodo):
         return None, "biblioteca_sem_buy_digital_spot_v2"
-    # Use o adaptador, que revalida PRACTICE e serializa a única chamada de compra.
     return {
         "modo": "wrapper_v2",
-        "funcao": lambda: metodo(ativo, valor, direcao, expiracao),
+        "funcao": lambda: _enviar_na_sessao_practice(
+            cliente, lambda: metodo(ativo, valor, direcao, expiracao)
+        ),
     }, None
 
+
 def executar_ordem(banca, ativo, valor, direcao, expiracao, profit_target=None):
+    """Envia uma compra Digital M1; em timeout, reconcilia a mesma compra."""
     def recusar(motivo):
-        log.warning("ORDEM BLITZ NAO ENVIADA | banca=%s | ativo=%s | motivo=%s",
+        log.warning("ORDEM DIGITAL NAO ENVIADA | banca=%s | ativo=%s | motivo=%s",
                     banca, ativo, motivo)
         return False, motivo
 
     with _envios_digitais_lock:
-        pendente = banca in _envios_digitais
-    if pendente:
-        return consultar_confirmacao_envio(banca)
+        if banca in _envios_digitais:
+            return consultar_confirmacao_envio(banca)
 
     try:
         ativo = str(ativo).strip().upper()
@@ -1769,40 +1771,71 @@ def executar_ordem(banca, ativo, valor, direcao, expiracao, profit_target=None):
     except (TypeError, ValueError, OverflowError):
         return recusar("parametros_invalidos")
 
-    if expiracao != 30:
-        return recusar("expiracao_blitz_invalida")
-    # Duplo bloqueio: a chave geral e a chave específica Blitz precisam estar
-    # habilitadas. PRACTICE permanece obrigatório e REAL nunca é aceito.
+    if expiracao != 1:
+        return recusar("expiracao_digital_deve_ser_1_minuto")
     if not EXECUTAR_ORDENS:
         return recusar("EXECUTAR_ORDENS=false")
-    if not IQ_BLITZ_EXECUTAR_ORDENS:
-        return recusar("IQ_BLITZ_EXECUTAR_ORDENS=false")
-    if not math.isfinite(valor) or valor <= 0:
-        return recusar("valor_invalido")
+    if not IQ_DIGITAL_EXECUTAR_ORDENS:
+        return recusar("IQ_DIGITAL_EXECUTAR_ORDENS=false")
+    if not math.isfinite(valor) or valor < ENTRADA_MINIMA:
+        return recusar("valor_invalido_ou_abaixo_do_minimo")
     if direcao not in ("call", "put"):
         return recusar("direcao_invalida")
     if esta_bloqueado(ativo, expiracao):
         return recusar("ativo_bloqueado")
     if not garantir_practice():
         return recusar("sessao_iq_practice_indisponivel")
-    if not garantir_blitz_practice(force_check=True):
-        return recusar("sessao_blitz_practice_indisponivel")
 
+    cliente = api
+    if cliente is None or not _confirmar_practice(cliente):
+        return recusar("conta_practice_nao_confirmada")
+    if ativo_digital_disponivel(ativo) is not True:
+        return recusar("ativo_digital_indisponivel")
+    payout = obter_payout_digital(ativo, 1, direcao, valor)
     try:
-        order_id = blitz_api.buy_blitz(ativo, valor, direcao, seconds=30)
-        _blitz_orders[str(order_id)] = blitz_api
+        payout = float(payout)
+    except (TypeError, ValueError, OverflowError):
+        return recusar("payout_digital_indisponivel")
+    if not math.isfinite(payout) or payout <= 0:
+        return recusar("payout_digital_indisponivel")
+
+    preparado, erro = _preparar_envio_v2(cliente, ativo, valor, direcao, 1, profit_target)
+    if preparado is None:
+        return recusar(erro or "executor_digital_indisponivel")
+
+    chave = f"digital_buy:{banca}:{time.time_ns()}"
+    envio = {
+        **preparado,
+        "cliente": cliente,
+        "chave": chave,
+        "ativo": ativo,
+        "direcao": direcao,
+        "valor": valor,
+        "expiracao": 1,
+        "submitted_at": time.time(),
+        "request_ids_anteriores": (),
+        "statement_attempt": 0,
+        "statement_next_at": 0,
+    }
+    with _envios_digitais_lock:
+        if banca in _envios_digitais:
+            return None, "envio_digital_ja_pendente"
+        _envios_digitais[banca] = envio
+
+    ok, resultado = consultar_confirmacao_envio(banca)
+    if ok is True:
         log.info(
-            "ORDEM BLITZ ACEITA | banca=%s | ativo=%s | direcao=%s | "
-            "valor=%.2f | duracao=30s | order_id=%s | conta=PRACTICE",
-            banca, ativo, direcao, valor, order_id,
+            "ORDEM DIGITAL ACEITA | banca=%s | ativo=%s | direcao=%s | "
+            "valor=%.2f | expiracao=M1 | payout=%.3f | order_id=%s | conta=PRACTICE",
+            banca, ativo, direcao, valor, payout, resultado,
         )
-        return True, order_id
-    except Exception as erro:
-        log.warning(
-            "ORDEM BLITZ RECUSADA | banca=%s | ativo=%s | motivo=%s",
-            banca, ativo, type(erro).__name__,
-        )
-        return False, "ordem_blitz_recusada"
+    elif ok is False:
+        log.warning("ORDEM DIGITAL RECUSADA | banca=%s | ativo=%s | motivo=%s",
+                    banca, ativo, resultado)
+    else:
+        log.warning("ORDEM DIGITAL AGUARDANDO CONFIRMACAO | banca=%s | ativo=%s | "
+                    "mesma_compra_em_conciliacao=true | conta=PRACTICE", banca, ativo)
+    return ok, resultado
 
 def _ler_resultado_digital(cliente, order_id):
     baixo = getattr(cliente, "api", None)
@@ -3277,11 +3310,18 @@ def agregar_candles_30s(candles_5s):
 
 
 def registrar_sinal_digital(ativo, direcao, candle_inicio):
-    """Registra o padrão Digital sem enviar ordens enquanto o executor não for validado."""
+    """Encaminha o padrão confirmado ao motor de gestão quando a execução está habilitada."""
     log.info(
-        "SINAL DIGITAL M1 | ativo=%s | direcao=%s | terceira_vela_30s=%s | "
-        "contrato=1m | conta=PRACTICE | ordem_enviada=false | motivo=executor_digital_em_validacao",
+        "SINAL DIGITAL CONFIRMADO | ativo=%s | direcao=%s | terceira_vela_30s=%s | "
+        "contrato=M1 | conta=PRACTICE",
         ativo, direcao, candle_inicio,
+    )
+    if not (EXECUTAR_ORDENS and IQ_DIGITAL_EXECUTAR_ORDENS):
+        log.info("SINAL DIGITAL SEM ORDEM | ativo=%s | motivo=chaves_de_execucao_desligadas", ativo)
+        return False
+    return disparar_sinal(
+        ativo=ativo, direcao=direcao, score=100,
+        timeframe=30, expiracao=1, filtro="TENDENCIA_EMA",
     )
 
 
@@ -3535,7 +3575,8 @@ def worker():
     log.info(
         "WORKER DIGITAL PRACTICE INICIADO | uma_banca=true | candles=30s | "
         "contrato=M1 | entrada_base=R$2 | gale=loss+2_win-1 | max_gales=10 | "
-        "ordens_bloqueadas=true"
+        "execucao_habilitada=%s",
+        bool(EXECUTAR_ORDENS and IQ_DIGITAL_EXECUTAR_ORDENS)
     )
     while not garantir_conexao():
         time.sleep(10)
@@ -3622,7 +3663,7 @@ def home():
             "online",
 
         "iq_practice_conectada":
-            bool(blitz_api is not None and blitz_api.client.is_connected()),
+            bool(api is not None and conectado() and _confirmar_practice_sincrono(api)),
 
         "conta":
             "PRACTICE",
@@ -3633,7 +3674,7 @@ def home():
             saldo,
 
         "execucao":
-            bool(EXECUTAR_ORDENS and IQ_BLITZ_EXECUTAR_ORDENS),
+            bool(EXECUTAR_ORDENS and IQ_DIGITAL_EXECUTAR_ORDENS),
 
         "score_min":
             SCORE_MIN,
@@ -3652,9 +3693,9 @@ def home():
         "gestao": snapshot_gestao_global(),
 
         "mercado":
-            "BLITZ",
+            "IQ OPTION DIGITAL",
 
-        "timeframes": {"M30": "Blitz 30s (candles de 5s)"},
+        "timeframes": {"M30": "2 candles de 30s; entrada na 3ª; contrato Digital M1"},
 
         "distribuicao":
             (
@@ -3829,7 +3870,7 @@ def health():
             DIFERENCA_MINIMA,
 
         "execucao":
-            bool(EXECUTAR_ORDENS and IQ_BLITZ_EXECUTAR_ORDENS),
+            bool(EXECUTAR_ORDENS and IQ_DIGITAL_EXECUTAR_ORDENS),
 
         "dia_brasil":
             agora_brasil().day,

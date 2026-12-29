@@ -27,7 +27,7 @@ class FakeClient:
         return "order-123"
 
     def wait_result(self, order_id, timeout_secs):
-        return "Win"
+        return {"Win": 1.7}
 
     def close(self):
         pass
@@ -95,7 +95,7 @@ def test_non_30_second_order_is_rejected():
 
 def test_result_must_be_final():
     adapter = IQBlitzAdapter(FakeClient())
-    assert adapter.wait_result("order-123") == "win"
+    assert adapter.wait_result("order-123") == {"status": "win", "net": 1.7}
 
 
 def test_typed_rust_result_enum_is_normalized():
@@ -104,7 +104,7 @@ def test_typed_rust_result_enum_is_normalized():
             return {"Win": 1.7}
 
     adapter = IQBlitzAdapter(TypedResultClient())
-    assert adapter.wait_result("order-123") == "win"
+    assert adapter.wait_result("order-123") == {"status": "win", "net": 1.7}
 
 
 def test_get_blitz_asset_exposes_catalog_opcode():
@@ -116,3 +116,32 @@ def test_get_blitz_asset_rejects_non_catalog_symbol():
     adapter = IQBlitzAdapter(FakeClient(assets=[blitz_asset()]))
     with pytest.raises(BlitzAdapterError, match="ativo_blitz"):
         adapter.get_blitz_asset("GBPUSD-OTC")
+
+
+def test_loss_result_is_negative_net_for_existing_risk_ledger():
+    class LossClient(FakeClient):
+        def wait_result(self, order_id, timeout_secs):
+            return {"Loss": 2.0}
+
+    adapter = IQBlitzAdapter(LossClient())
+    assert adapter.wait_result("order-123") == {"status": "loss", "net": -2.0}
+
+
+def test_pending_result_is_not_treated_as_a_closed_trade():
+    class PendingClient(FakeClient):
+        def wait_result(self, order_id, timeout_secs):
+            return {"Pending": None}
+
+    adapter = IQBlitzAdapter(PendingClient())
+    with pytest.raises(BlitzAdapterError, match="pendente"):
+        adapter.wait_result("order-123")
+
+
+def test_bare_win_without_net_amount_is_rejected():
+    class IncompleteClient(FakeClient):
+        def wait_result(self, order_id, timeout_secs):
+            return "Win"
+
+    adapter = IQBlitzAdapter(IncompleteClient())
+    with pytest.raises(BlitzAdapterError, match="valor_liquido"):
+        adapter.wait_result("order-123")

@@ -419,6 +419,61 @@ class IQOptionClient:
             rows = self.api.get_candles(symbol, int(granularity), int(count), int(end))
         return rows if isinstance(rows, list) else []
 
+    def start_realtime_candles(self, symbol, interval=5, maxdict=120):
+        """Start the IQ websocket candle stream; no historical candle fallback."""
+        if int(interval) != 5 or not 1 <= int(maxdict) <= 500:
+            raise IQOptionError("InvalidRealtimeCandleRequest")
+        symbol = str(symbol or "").upper()
+        if not self.is_symbol_tradeable(symbol):
+            raise IQOptionError("InstrumentUnavailable")
+        with self._lock:
+            if not self.check_connect():
+                raise IQOptionError("Disconnected")
+            starter = getattr(self.api, "start_candles_stream", None)
+            if not callable(starter):
+                raise IQOptionError("RealtimeCandleStreamUnavailable")
+            starter(symbol, 5, int(maxdict))
+        return True
+
+    def get_realtime_candles(self, symbol, interval=5):
+        """Return only the live 5-second stream maintained by iqoptionapi."""
+        if int(interval) != 5:
+            raise IQOptionError("InvalidRealtimeCandleRequest")
+        symbol = str(symbol or "").upper()
+        with self._lock:
+            if not self.check_connect():
+                raise IQOptionError("Disconnected")
+            getter = getattr(self.api, "get_realtime_candles", None)
+            if not callable(getter):
+                raise IQOptionError("RealtimeCandleStreamUnavailable")
+            raw = getter(symbol, 5)
+        if not isinstance(raw, dict):
+            return []
+        candles = []
+        for key, candle in raw.items():
+            if not isinstance(candle, dict):
+                continue
+            try:
+                opened = int(candle.get("from", key))
+                candles.append({"from": opened, "open": float(candle["open"]),
+                    "close": float(candle["close"]),
+                    "max": float(candle.get("max", candle.get("high"))),
+                    "min": float(candle.get("min", candle.get("low")))})
+            except (TypeError, ValueError, KeyError, OverflowError):
+                continue
+        return sorted(candles, key=lambda item: item["from"])
+
+    def stop_realtime_candles(self, symbol, interval=5):
+        if int(interval) != 5:
+            raise IQOptionError("InvalidRealtimeCandleRequest")
+        with self._lock:
+            if not self.check_connect():
+                return False
+            stopper = getattr(self.api, "stop_candles_stream", None)
+            if not callable(stopper):
+                return False
+            stopper(str(symbol or "").upper(), 5)
+        return True
     def get_digital_payout(self, symbol, duration, direction=None, amount=None):
         # Mantém compatibilidade com a interface do motor herdado; o payout
         # digital da IQ Option é independente de direção e valor da entrada.

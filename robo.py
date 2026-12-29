@@ -372,6 +372,9 @@ TIMEFRAME_POR_BANCA = {
 api = None
 blitz_api = None
 blitz_api_lock = threading.RLock()
+blitz_practice_last_check = 0.0
+ativos_blitz_cache = []
+ativos_blitz_cache_at = 0.0
 _blitz_orders = {}
 
 api_lock = threading.RLock()
@@ -730,13 +733,15 @@ def garantir_conexao():
     return conectado() or conectar()
 
 
-def garantir_blitz_practice():
-    """Mantém sessão Blitz separada e confirma PRACTICE em cada recuperação."""
-    global blitz_api
+def garantir_blitz_practice(force_check=False):
+    """Mantém sessão Blitz PRACTICE; checagem forçada antes de cada ordem."""
+    global blitz_api, blitz_practice_last_check
     with blitz_api_lock:
         try:
             if blitz_api is not None:
-                blitz_api.assert_practice()
+                if force_check or time.monotonic() - blitz_practice_last_check >= 10:
+                    blitz_api.assert_practice()
+                    blitz_practice_last_check = time.monotonic()
                 return True
         except Exception:
             try:
@@ -744,17 +749,20 @@ def garantir_blitz_practice():
             except Exception:
                 pass
             blitz_api = None
+            blitz_practice_last_check = 0.0
         try:
             blitz_api = IQBlitzAdapter.connect_practice(
                 IQ_EMAIL, IQ_PASSWORD, allow_orders=EXECUTAR_ORDENS
             )
+            saldo_blitz = blitz_api.assert_practice()
+            blitz_practice_last_check = time.monotonic()
             if api is not None:
-                saldo_blitz = blitz_api.assert_practice()
                 moeda_blitz = str(saldo_blitz.get("currency", "")).upper()
                 moeda_legada = str(getattr(api, "currency", "")).upper()
                 if moeda_blitz and moeda_legada and moeda_blitz != moeda_legada:
                     blitz_api.close()
                     blitz_api = None
+                    blitz_practice_last_check = 0.0
                     raise BlitzAdapterError("moedas_das_sessoes_diferentes")
             log.info("SESSAO BLITZ CONECTADA | conta=PRACTICE | ordens_habilitadas=%s",
                      EXECUTAR_ORDENS)
@@ -762,27 +770,33 @@ def garantir_blitz_practice():
         except Exception as erro:
             log.error("SESSAO BLITZ INDISPONIVEL | tipo=%s", type(erro).__name__)
             blitz_api = None
+            blitz_practice_last_check = 0.0
             return False
 
 
 def listar_ativos_blitz():
-    if not garantir_blitz_practice():
+    global ativos_blitz_cache, ativos_blitz_cache_at
+    if not garantir_practice() or not garantir_blitz_practice():
         return []
+    agora = time.monotonic()
+    if ativos_blitz_cache and agora - ativos_blitz_cache_at < 10:
+        return list(ativos_blitz_cache)
     try:
-        return sorted(
+        ativos = sorted(
             str(item["symbol"]).upper()
             for item in blitz_api.blitz_assets(30)
             if item.get("symbol")
         )
+        ativos_blitz_cache = ativos
+        ativos_blitz_cache_at = agora
+        return list(ativos)
     except Exception as erro:
         log.warning("CATALOGO BLITZ INDISPONIVEL | tipo=%s", type(erro).__name__)
-        return []
+        return list(ativos_blitz_cache)
 
 
 def obter_candles_blitz(ativo, quantidade=120):
     """Read the live 5s IQ websocket stream for a catalog-confirmed Blitz asset."""
-    if not garantir_practice() or not garantir_blitz_practice():
-        return []
     try:
         asset = blitz_api.get_blitz_asset(ativo, seconds=30)
         opcode = int(asset["opcode"])
@@ -1652,7 +1666,7 @@ def executar_ordem(banca, ativo, valor, direcao, expiracao, profit_target=None):
     if expiracao == 30:
         if esta_bloqueado(ativo, expiracao):
             return recusar("ativo_bloqueado")
-        if not garantir_blitz_practice():
+        if not garantir_blitz_practice(force_check=True):
             return recusar("sessao_blitz_practice_indisponivel")
         try:
             saldo_blitz = blitz_api.assert_practice()
@@ -3239,10 +3253,10 @@ def scanner_timeframe(
                 scanner_atividade[timeframe] = time.monotonic()
 
             if timeframe == 30:
-                if not garantir_blitz_practice():
+                ativos_scanner = listar_ativos_blitz()
+                if not ativos_scanner:
                     time.sleep(5)
                     continue
-                ativos_scanner = listar_ativos_blitz()
             else:
                 if not garantir_conexao():
                     time.sleep(10)

@@ -36,6 +36,7 @@ class FakeClient:
 def blitz_asset(**overrides):
     asset = {
         "symbol": "EURUSD-OTC",
+        "opcode": 76,
         "class": "Blitz",
         "status": "Open",
         "payout_percent": 85.0,
@@ -104,3 +105,14 @@ def test_typed_rust_result_enum_is_normalized():
 
     adapter = IQBlitzAdapter(TypedResultClient())
     assert adapter.wait_result("order-123") == "win"
+
+
+def test_get_blitz_asset_exposes_catalog_opcode():
+    adapter = IQBlitzAdapter(FakeClient(assets=[blitz_asset()]))
+    assert adapter.get_blitz_asset("eurusd-otc")["opcode"] == 76
+
+
+def test_get_blitz_asset_rejects_non_catalog_symbol():
+    adapter = IQBlitzAdapter(FakeClient(assets=[blitz_asset()]))
+    with pytest.raises(BlitzAdapterError, match="ativo_blitz"):
+        adapter.get_blitz_asset("GBPUSD-OTC")

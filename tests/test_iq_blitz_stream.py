@@ -67,8 +67,8 @@ def test_blitz_stream_does_not_start_duplicate_subscription():
 
 
 def test_blitz_stream_registers_catalog_id_when_legacy_map_lacks_asset():
-    OP_code.ACTIVES = {}
     api = FakeStreamAPI(active_id=991)
+    OP_code.ACTIVES = {}
     api.get_all_ACTIVES_OPCODE = lambda: OP_code.ACTIVES
     client = make_client(api)
     assert client.start_blitz_realtime_candles("EURUSD-OTC", 991, 5, 120)

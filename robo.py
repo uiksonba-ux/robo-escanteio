@@ -3163,7 +3163,7 @@ def scanner_timeframe(
 
                 if timeframe == 30:
                     if len(candles) < 3:
-                        time.sleep(INTERVALO_ENTRE_ATIVOS)
+                        time.sleep(0.05 if timeframe == 30 else INTERVALO_ENTRE_ATIVOS)
                         continue
                     cliente = api
                     relogio_iq = getattr(getattr(getattr(cliente, "api", None), "timesync", None), "server_timestamp", None)

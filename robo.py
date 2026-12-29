@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 from flask import Flask, jsonify, request
 from iq_option_client import IQOptionClient
+from iq_blitz_client import IQBlitzAdapter, BlitzAdapterError  # legado isolado; worker Digital não utiliza
 
 
 # ============================================================
@@ -3861,7 +3862,7 @@ log.info(
 )
 
 log.info(
-    "MERCADO = BLITZ"
+    "MERCADO = IQ OPTION DIGITAL"
 )
 
 log.info(
@@ -3880,11 +3881,11 @@ log.info(
 )
 
 log.info(
-    "ESTRATEGIA BLITZ | uma banca | entrada fixa R$ 2 | sem gale | candle base 5s | contrato 30s"
+    "ESTRATEGIA DIGITAL | uma banca | candles 30s | duas velas na mesma direcao | contrato M1"
 )
 
 log.info(
-    "GERENCIAMENTO | uma banca | entrada fixa R$ 2 | gale=0 | recuperacao=desativada | mercado=BLITZ"
+    "GERENCIAMENTO | uma banca | entrada R$ 2 | loss=+2 gales | win=-1 gale | max=10 | recuperacao=100% | PRACTICE"
 )
 
 log.info(

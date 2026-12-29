@@ -1,0 +1,28 @@
+name: Validate IQ Blitz PRACTICE preflight
+
+on:
+  push:
+    branches:
+      - feature/iq-blitz-5s-30s-practice
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  validate-blitz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile trading modules
+        run: python -m py_compile robo.py iq_option_client.py blitz_signal.py
+      - name: Install offline test runner
+        run: python -m pip install pytest
+      - name: Run Blitz signal tests (no broker connection or orders)
+        run: python -m pytest tests/test_blitz_signal.py -q

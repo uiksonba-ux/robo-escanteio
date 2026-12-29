@@ -3351,9 +3351,8 @@ def scanner_timeframe(timeframe):
                     scanner_atividade[timeframe] = time.monotonic()
                 if ativo_digital_disponivel(ativo) is not True:
                     continue
-                payout = obter_payout_digital(ativo, 1)
-                if payout is None or float(payout) <= 0:
-                    continue
+                # Payout é consultado somente depois de um padrão confirmado,
+                # dentro do executor; assim a varredura não perde o início da 3ª vela.
                 candles_5s = obter_candles(ativo, 5, 180)
                 candles_30s = agregar_candles_30s(candles_5s)
                 if len(candles_30s) < 2:

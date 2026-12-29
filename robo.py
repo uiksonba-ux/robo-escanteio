@@ -780,12 +780,21 @@ def listar_ativos_blitz():
 
 
 def obter_candles_blitz(ativo, quantidade=120):
-    if not garantir_blitz_practice():
+    """Read the live 5s IQ websocket stream for a catalog-confirmed Blitz asset."""
+    if not garantir_practice() or not garantir_blitz_practice():
         return []
     try:
-        return blitz_api.candles(ativo, interval=5, count=quantidade)
+        asset = blitz_api.get_blitz_asset(ativo, seconds=30)
+        opcode = int(asset["opcode"])
+        api.start_blitz_realtime_candles(
+            ativo, opcode, interval=5, maxdict=max(120, int(quantidade))
+        )
+        candles = api.get_realtime_candles(ativo, interval=5)
+        if not isinstance(candles, list):
+            return []
+        return candles[-int(quantidade):]
     except Exception as erro:
-        log.warning("VELAS BLITZ 5S INDISPONIVEIS | ativo=%s | tipo=%s",
+        log.warning("STREAM BLITZ 5S INDISPONIVEL | ativo=%s | tipo=%s",
                     ativo, type(erro).__name__)
         return []
 

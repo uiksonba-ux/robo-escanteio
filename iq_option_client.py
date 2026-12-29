@@ -67,6 +67,8 @@ class IQOptionClient:
         self._symbols_cache = {}
         self._symbols_cache_at = 0.0
         self._payout_subscriptions = {}
+        # Keep one websocket subscription per symbol for the lifetime of this session.
+        self._candle_streams = set()
         self.usd_to_brl = None
         if not self.email or not self.password:
             raise ValueError("Configure IQ_EMAIL e IQ_PASSWORD")
@@ -97,6 +99,7 @@ class IQOptionClient:
                 self.api = client
                 self._connected = True
                 self._payout_subscriptions.clear()
+                self._candle_streams.clear()
                 self._symbols_cache = {}
                 self._symbols_cache_at = 0.0
                 self.usd_to_brl = self._read_usd_to_brl()
@@ -409,7 +412,9 @@ class IQOptionClient:
         return str(symbol or "").upper() in self.get_active_symbols()
 
     def get_candles(self, symbol, granularity, count, end):
-        if granularity == 5:
+        if int(granularity) == 5:
+            if not 1 <= int(count) <= 500:
+                raise IQOptionError("InvalidCandleRequest")
             self.start_realtime_candles(symbol, 5, max(120, int(count)))
             return self.get_realtime_candles(symbol, 5)
         if granularity not in (60, 300, 900) or not 1 <= int(count) <= 500:
@@ -432,10 +437,16 @@ class IQOptionClient:
         with self._lock:
             if not self.check_connect():
                 raise IQOptionError("Disconnected")
+            if symbol in self._candle_streams:
+                return True
             starter = getattr(self.api, "start_candles_stream", None)
             if not callable(starter):
                 raise IQOptionError("RealtimeCandleStreamUnavailable")
-            starter(symbol, 5, int(maxdict))
+            try:
+                starter(symbol, 5, int(maxdict))
+            except Exception:
+                raise IQOptionError("RealtimeCandleStreamStartFailed") from None
+            self._candle_streams.add(symbol)
         return True
 
     def get_realtime_candles(self, symbol, interval=5):
@@ -472,10 +483,14 @@ class IQOptionClient:
         with self._lock:
             if not self.check_connect():
                 return False
+            symbol = str(symbol or "").upper()
             stopper = getattr(self.api, "stop_candles_stream", None)
             if not callable(stopper):
                 return False
-            stopper(str(symbol or "").upper(), 5)
+            try:
+                stopper(symbol, 5)
+            finally:
+                self._candle_streams.discard(symbol)
         return True
     def get_digital_payout(self, symbol, duration, direction=None, amount=None):
         # Mantém compatibilidade com a interface do motor herdado; o payout

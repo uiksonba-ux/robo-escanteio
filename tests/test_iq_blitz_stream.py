@@ -1,6 +1,21 @@
+import sys
 import threading
+import types
 
 import pytest
+
+# Stub broker-only imports: these unit tests exercise the adapter with a fake
+# websocket client and must never connect to IQ Option.
+requests_stub = types.ModuleType("requests")
+sys.modules.setdefault("requests", requests_stub)
+iqoptionapi_stub = types.ModuleType("iqoptionapi")
+iqoptionapi_stub.__path__ = []
+stable_stub = types.ModuleType("iqoptionapi.stable_api")
+stable_stub.IQ_Option = object
+constants_stub = types.ModuleType("iqoptionapi.constants")
+sys.modules.setdefault("iqoptionapi", iqoptionapi_stub)
+sys.modules.setdefault("iqoptionapi.stable_api", stable_stub)
+sys.modules.setdefault("iqoptionapi.constants", constants_stub)
 
 from iq_option_client import IQOptionClient, IQOptionError
 

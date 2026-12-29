@@ -1831,10 +1831,9 @@ def aguardar_resultado(order_id):
                          status.upper(), order_id, lucro)
                 return status, lucro
             except BlitzAdapterError as erro:
-                if str(erro) == "resultado_blitz_pendente":
-                    continue
-                log.warning("RESULTADO BLITZ AINDA NAO CONFIRMADO | order_id=%s | tipo=%s",
-                            order_id, type(erro).__name__)
+                if str(erro) != "resultado_blitz_pendente":
+                    log.warning("RESULTADO BLITZ AINDA NAO CONFIRMADO | order_id=%s | tipo=%s",
+                                order_id, type(erro).__name__)
             except Exception as erro:
                 log.warning("RESULTADO BLITZ AINDA NAO CONFIRMADO | order_id=%s | tipo=%s",
                             order_id, type(erro).__name__)

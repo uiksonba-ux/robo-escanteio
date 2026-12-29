@@ -132,6 +132,12 @@ EXECUTAR_ORDENS = env_bool(
     False
 )
 
+# Chave independente: Blitz só envia ordens quando esta variável for true.
+IQ_BLITZ_EXECUTAR_ORDENS = env_bool(
+    "IQ_BLITZ_EXECUTAR_ORDENS",
+    False
+)
+
 
 # ============================================================
 # ESTRATÉGIA
@@ -752,7 +758,7 @@ def garantir_blitz_practice(force_check=False):
             blitz_practice_last_check = 0.0
         try:
             blitz_api = IQBlitzAdapter.connect_practice(
-                IQ_EMAIL, IQ_PASSWORD, allow_orders=EXECUTAR_ORDENS
+                IQ_EMAIL, IQ_PASSWORD, allow_orders=IQ_BLITZ_EXECUTAR_ORDENS
             )
             saldo_blitz = blitz_api.assert_practice()
             blitz_practice_last_check = time.monotonic()
@@ -765,7 +771,7 @@ def garantir_blitz_practice(force_check=False):
                     blitz_practice_last_check = 0.0
                     raise BlitzAdapterError("moedas_das_sessoes_diferentes")
             log.info("SESSAO BLITZ CONECTADA | conta=PRACTICE | ordens_habilitadas=%s",
-                     EXECUTAR_ORDENS)
+                     IQ_BLITZ_EXECUTAR_ORDENS)
             return True
         except Exception as erro:
             log.error("SESSAO BLITZ INDISPONIVEL | tipo=%s", type(erro).__name__)
@@ -1648,8 +1654,6 @@ def executar_ordem(banca, ativo, valor, direcao, expiracao, profit_target=None):
         pendente = banca in _envios_digitais
     if pendente:
         return consultar_confirmacao_envio(banca)
-    if not EXECUTAR_ORDENS:
-        return recusar("EXECUTAR_ORDENS=false")
     try:
         ativo = str(ativo).strip().upper()
         direcao = str(direcao).strip().lower()
@@ -1664,6 +1668,8 @@ def executar_ordem(banca, ativo, valor, direcao, expiracao, profit_target=None):
     if expiracao not in {cfg["expiracao"] for cfg in TIMEFRAMES.values()}:
         return recusar("expiracao_blitz_invalida")
     if expiracao == 30:
+        if not IQ_BLITZ_EXECUTAR_ORDENS:
+            return recusar("IQ_BLITZ_EXECUTAR_ORDENS=false")
         if esta_bloqueado(ativo, expiracao):
             return recusar("ativo_bloqueado")
         if not garantir_blitz_practice(force_check=True):
@@ -1685,6 +1691,8 @@ def executar_ordem(banca, ativo, valor, direcao, expiracao, profit_target=None):
                         banca, ativo, type(erro).__name__)
             return False, "ordem_blitz_recusada"
     # Never route other durations through the Blitz adapter.
+    if not EXECUTAR_ORDENS:
+        return recusar("EXECUTAR_ORDENS=false")
     return recusar("expiracao_blitz_invalida")
     if esta_bloqueado(ativo, expiracao):
         with estado_lock:

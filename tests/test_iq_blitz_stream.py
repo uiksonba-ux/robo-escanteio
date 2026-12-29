@@ -50,12 +50,12 @@ def test_blitz_stream_requires_catalog_opcode_match():
     assert api.started == [("EURUSD-OTC", 5, 120)]
 
 
-def test_blitz_stream_rejects_mismatched_opcode():
+def test_blitz_catalog_opcode_replaces_stale_legacy_mapping():
     api = FakeStreamAPI(active_id=76)
     client = make_client(api)
-    with pytest.raises(IQOptionError, match="BlitzActiveIdMismatch"):
-        client.start_blitz_realtime_candles("EURUSD-OTC", 77, 5, 120)
-    assert api.started == []
+    assert client.start_blitz_realtime_candles("EURUSD-OTC", 77, 5, 120)
+    assert OP_code.ACTIVES["EURUSD-OTC"] == 77
+    assert api.started == [("EURUSD-OTC", 5, 120)]
 
 
 def test_blitz_stream_does_not_start_duplicate_subscription():

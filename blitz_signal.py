@@ -1,7 +1,6 @@
-"""Pure, fail-closed helpers for the IQ Option Blitz 5s/30s strategy.
+"""Pure signal helpers for the IQ Option Blitz 5s/30s strategy.
 
-This module deliberately does not place orders. The currently installed
-iqoptionapi package has no verified Blitz order/result interface.
+Order execution and settlement are isolated in iq_blitz_client.py.
 """
 from dataclasses import dataclass
 from typing import Iterable, Optional

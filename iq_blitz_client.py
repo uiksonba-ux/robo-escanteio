@@ -97,6 +97,25 @@ class IQBlitzAdapter:
             found.append(asset)
         return found
 
+    def get_blitz_asset(self, symbol, seconds=30):
+        symbol = str(symbol or "").strip().upper()
+        if not symbol:
+            raise BlitzAdapterError("ativo_blitz_invalido")
+        asset = next(
+            (item for item in self.blitz_assets(seconds)
+             if str(item.get("symbol", "")).strip().upper() == symbol),
+            None,
+        )
+        if asset is None:
+            raise BlitzAdapterError("ativo_blitz_30s_indisponivel")
+        try:
+            opcode = int(asset["opcode"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            raise BlitzAdapterError("opcode_blitz_invalido") from None
+        if opcode <= 0:
+            raise BlitzAdapterError("opcode_blitz_invalido")
+        return asset
+
     def preflight(self, symbol, amount, direction, seconds=30):
         balance = self.assert_practice()
         if int(seconds) != 30:

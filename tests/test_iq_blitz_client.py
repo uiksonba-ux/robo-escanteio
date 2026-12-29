@@ -8,6 +8,7 @@ class FakeClient:
         self.account = account
         self.amount = balance
         self._assets = assets or []
+        self.assets_calls = 0
         self.orders = []
 
     def is_connected(self):
@@ -20,6 +21,7 @@ class FakeClient:
         return {"account_type": self.account, "amount": self.amount}
 
     def assets(self):
+        self.assets_calls += 1
         return self._assets
 
     def buy_blitz(self, **kwargs):
@@ -145,3 +147,18 @@ def test_bare_win_without_net_amount_is_rejected():
     adapter = IQBlitzAdapter(IncompleteClient())
     with pytest.raises(BlitzAdapterError, match="valor_liquido"):
         adapter.wait_result("order-123")
+
+
+def test_blitz_catalog_is_cached_for_scanning():
+    client = FakeClient(assets=[blitz_asset()])
+    adapter = IQBlitzAdapter(client)
+    adapter.blitz_assets()
+    adapter.get_blitz_asset("EURUSD-OTC")
+    assert client.assets_calls == 1
+
+
+def test_order_preflight_refreshes_blitz_catalog():
+    client = FakeClient(assets=[blitz_asset()])
+    adapter = IQBlitzAdapter(client, allow_orders=True)
+    adapter.preflight("EURUSD-OTC", 2, "call", 30)
+    assert client.assets_calls == 1

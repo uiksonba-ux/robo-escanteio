@@ -2028,7 +2028,7 @@ def atualizar_progressao_gale(banca, gales_da_sequencia, resultado, nivel_final)
         dados = estado_frentes[banca]
         atual = int(dados.get("gale_progression_level", GALES_INICIAIS))
         if resultado == "loss":
-            proximo = min(MAX_GALES, atual + 1)
+            proximo = min(MAX_GALES, atual + 2)
         elif resultado == "win":
             proximo = max(GALES_MINIMOS, atual - 1)
         else:

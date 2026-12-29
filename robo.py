@@ -1693,8 +1693,10 @@ def consultar_confirmacao_envio(banca):
             return None, "aguardando_confirmacao_iq_option"
         ok, resultado = _normalizar_confirmacao(resposta)
     else:
-        estado, resposta = chamada_api_limitada(envio["chave"], envio["funcao"],
-                                               timeout=0, cliente=envio["cliente"])
+        estado, resposta = chamada_api_limitada(
+            envio["chave"], envio["funcao"],
+            timeout=PRAZO_ENVIO_DIGITAL, cliente=envio["cliente"]
+        )
         if estado != "ok":
             if estado == "erro" and resposta == "_EnvioNaoRealizado":
                 with _envios_digitais_lock:
@@ -1840,22 +1842,33 @@ def executar_ordem(banca, ativo, valor, direcao, expiracao, profit_target=None):
 
 def _ler_resultado_digital(cliente, order_id):
     baixo = getattr(cliente, "api", None)
-    if isinstance(getattr(baixo, "order_async", None), dict):
-        dados = baixo.order_async.get(order_id, {}).get("position-changed", {}).get("msg")
-        if not isinstance(dados, dict) or dados.get("status") != "closed":
-            return False, None
-        if dados.get("close_reason") == "expired":
+    order_async = getattr(baixo, "order_async", None)
+    if isinstance(order_async, dict):
+        registro = order_async.get(order_id)
+        if registro is None:
             try:
-                if isinstance(dados["close_profit"], bool) or isinstance(dados["invest"], bool):
-                    return False, None
-                return True, float(dados["close_profit"]) - float(dados["invest"])
-            except (KeyError, TypeError, ValueError):
+                registro = order_async.get(int(order_id))
+            except (TypeError, ValueError, OverflowError):
+                registro = None
+        dados = registro.get("position-changed", {}).get("msg") if isinstance(registro, dict) else None
+        if isinstance(dados, dict):
+            if dados.get("status") != "closed":
                 return False, None
-        if dados.get("close_reason") == "default":
-            return True, dados.get("pnl_realized")
-        return False, None
-    estado, resposta = chamada_api_limitada("resultado:" + str(order_id),
-        lambda: cliente.check_win_digital_v2(order_id), PRAZO_CONSULTA_API, cliente)
+            if dados.get("close_reason") == "expired":
+                try:
+                    if isinstance(dados["close_profit"], bool) or isinstance(dados["invest"], bool):
+                        return False, None
+                    return True, float(dados["close_profit"]) - float(dados["invest"])
+                except (KeyError, TypeError, ValueError):
+                    return False, None
+            if dados.get("close_reason") == "default":
+                return True, dados.get("pnl_realized")
+            return False, None
+    estado, resposta = chamada_api_limitada(
+        "resultado:" + str(order_id),
+        lambda: cliente.check_win_digital_v2(order_id),
+        PRAZO_CONSULTA_API, cliente,
+    )
     return resposta if estado == "ok" else (False, None)
 
 

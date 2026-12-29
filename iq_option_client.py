@@ -477,10 +477,19 @@ class IQOptionClient:
             try:
                 mapping = mapper()
                 mapped_id = mapping.get(symbol) if isinstance(mapping, dict) else None
-                if mapped_id is None or int(mapped_id) != active_id:
+                if mapped_id is None:
                     updater = getattr(self.api, "update_ACTIVES_OPCODE", None)
                     if callable(updater):
                         updater()
+                        mapping = mapper()
+                        mapped_id = mapping.get(symbol) if isinstance(mapping, dict) else None
+                if mapped_id is None:
+                    # The Blitz catalog is the broker response of record. Add
+                    # only this missing symbol/id pair to iqoptionapi's lookup
+                    # table so its candle-stream helper can address the asset.
+                    actives = getattr(OP_code, "ACTIVES", None)
+                    if isinstance(actives, dict):
+                        actives[symbol] = active_id
                         mapping = mapper()
                         mapped_id = mapping.get(symbol) if isinstance(mapping, dict) else None
                 if mapped_id is None or int(mapped_id) != active_id:

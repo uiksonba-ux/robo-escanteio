@@ -654,7 +654,8 @@ def conectar():
                 "connect", lambda: _conectar_na_sessao(nova), 30.0, nova
             )
             if estado != "ok":
-                log.error("CONEXAO IQ OPTION INDISPONIVEL | estado=%s", estado)
+                log.error("CONEXAO IQ OPTION INDISPONIVEL | estado=%s | motivo=%s",
+                          estado, str(resposta)[:80] if resposta is not None else "sem_detalhe")
                 if estado != "timeout":
                     _cliente_conectando = None
                 return False
@@ -1667,6 +1668,10 @@ def executar_ordem(banca, ativo, valor, direcao, expiracao, profit_target=None):
 
     if expiracao != 30:
         return recusar("expiracao_blitz_invalida")
+    # Duplo bloqueio: a chave geral e a chave específica Blitz precisam estar
+    # habilitadas. PRACTICE permanece obrigatório e REAL nunca é aceito.
+    if not EXECUTAR_ORDENS:
+        return recusar("EXECUTAR_ORDENS=false")
     if not IQ_BLITZ_EXECUTAR_ORDENS:
         return recusar("IQ_BLITZ_EXECUTAR_ORDENS=false")
     if not math.isfinite(valor) or valor <= 0:
@@ -3448,7 +3453,7 @@ def aguardar_portfolio_demo_sem_posicoes():
 def worker():
 
     log.info(
-        "WORKER V10 INICIADO"
+        "WORKER BLITZ PRACTICE INICIADO | uma_banca=true | candles=5s | contrato=30s | entrada=R$2 | gale=0"
     )
 
     while not conectar():
@@ -3789,7 +3794,7 @@ log.info(
 )
 
 log.info(
-    "MERCADO = DIGITAL"
+    "MERCADO = BLITZ"
 )
 
 log.info(
@@ -3808,12 +3813,11 @@ log.info(
 )
 
 log.info(
-    "ENTRADA-BASE = R$ 2,00 por banca + recuperação individual de 100%; dez sinais diferentes; gale inicial 0; WIN reduz 1, LOSS aumenta 1; máximo 10; multiplicador 2x; sem stops."
+    "ESTRATEGIA BLITZ | uma banca | entrada fixa R$ 2 | sem gale | candle base 5s | contrato 30s"
 )
 
 log.info(
-    "GERENCIAMENTO | dez bancas; base R$ 2 + recuperação individual 100%%; 0–10 gales progressivos; multiplicador 2x; sem stops | TIMEFRAMES: %s",
-    " · ".join("M%s" % timeframe for timeframe in sorted(TIMEFRAMES))
+    "GERENCIAMENTO | uma banca | entrada fixa R$ 2 | gale=0 | recuperacao=desativada | mercado=BLITZ"
 )
 
 log.info(
@@ -3822,7 +3826,7 @@ log.info(
 )
 
 log.info(
-    "DISTRIBUICAO = dez bancas independentes; até dez sinais diferentes; base R$ 2 + recuperação individual 100%; gales 0–10 por sequência fechada; multiplicador 2x; sem stops"
+    "DISTRIBUICAO = uma banca | um sinal por vez | contratos Blitz de 30s"
 )
 
 log.info(

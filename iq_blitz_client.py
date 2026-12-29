@@ -158,34 +158,48 @@ class IQBlitzAdapter:
     def wait_result(self, order_id, timeout_secs=90):
         result = self.client.wait_result(str(order_id), float(timeout_secs))
         if isinstance(result, dict):
-            if "result" in result:
-                result = result["result"]
-            elif "status" in result:
-                result = result["status"]
-            else:
-                # Serde serializes the Rust enum as {"Win": value}, etc.
-                result = next((key for key in ("Win", "Loss", "Equal", "Pending")
-                               if key in result), result)
-        normalized = str(result).strip().lower()
-        if isinstance(result, dict):
+            if "result" in result or "status" in result:
+                status = str(result.get("status", result.get("result", ""))).strip().lower()
+                raw_net = result.get("net")
+                if status in ("equal", "draw"):
+                    return {"status": "draw", "net": 0.0}
+                try:
+                    net = float(raw_net)
+                except (TypeError, ValueError, OverflowError):
+                    raise BlitzAdapterError("resultado_blitz_sem_valor_liquido") from None
+                if not math.isfinite(net):
+                    raise BlitzAdapterError("resultado_blitz_invalido")
+                if status == "win" and net > 0:
+                    return {"status": "win", "net": net}
+                if status == "loss" and net < 0:
+                    return {"status": "loss", "net": net}
+                raise BlitzAdapterError("resultado_blitz_invalido")
             if len(result) != 1:
                 raise BlitzAdapterError("resultado_blitz_invalido")
-            kind, net = next(iter(result.items()))
-            normalized = str(kind).lower()
+            kind, raw_value = next(iter(result.items()))
+            normalized = str(kind).strip().lower()
+            if normalized == "pending":
+                raise BlitzAdapterError("resultado_blitz_pendente")
+            if normalized == "equal":
+                return {"status": "draw", "net": 0.0}
             try:
-                net = float(net)
+                value = float(raw_value)
             except (TypeError, ValueError, OverflowError):
                 raise BlitzAdapterError("resultado_blitz_invalido") from None
-        else:
-            normalized = str(result).strip().lower()
-            net = None
-        if normalized.startswith("win"):
-            return {"status": "win", "net": net}
-        if normalized.startswith("loss"):
-            return {"status": "loss", "net": net}
-        if normalized.startswith("equal"):
-            return {"status": "draw", "net": 0.0 if net is None else net}
-        raise BlitzAdapterError("resultado_blitz_pendente")
+            if not math.isfinite(value) or value < 0:
+                raise BlitzAdapterError("resultado_blitz_invalido")
+            if normalized == "win" and value > 0:
+                return {"status": "win", "net": value}
+            if normalized == "loss" and value > 0:
+                return {"status": "loss", "net": -value}
+            raise BlitzAdapterError("resultado_blitz_invalido")
+        normalized = str(result).strip().lower()
+        if normalized in ("equal", "draw"):
+            return {"status": "draw", "net": 0.0}
+        if normalized == "pending":
+            raise BlitzAdapterError("resultado_blitz_pendente")
+        # A bare Win/Loss has no amount; never fabricate accounting data.
+        raise BlitzAdapterError("resultado_blitz_sem_valor_liquido")
 
     def close(self):
         self.client.close()

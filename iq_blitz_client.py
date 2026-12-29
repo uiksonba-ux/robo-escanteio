@@ -15,6 +15,9 @@ class IQBlitzAdapter:
     def __init__(self, client, *, allow_orders=False):
         self.client = client
         self.allow_orders = bool(allow_orders)
+        self._assets_cache = []
+        self._assets_cache_at = 0.0
+        self._assets_cache_valid = False
 
     @classmethod
     def connect_practice(cls, email=None, password=None, *, allow_orders=False):
@@ -71,9 +74,13 @@ class IQBlitzAdapter:
                 continue
         return sorted(normalized, key=lambda item: item["from"])
 
-    def blitz_assets(self, seconds=30):
+    def blitz_assets(self, seconds=30, refresh=False):
         if int(seconds) != 30:
             raise BlitzAdapterError("duracao_nao_autorizada")
+        now = __import__("time").monotonic()
+        if (not refresh and self._assets_cache_valid
+                and now - self._assets_cache_at < 5.0):
+            return list(self._assets_cache)
         assets = self.client.assets()
         found = []
         for asset in assets:
@@ -95,7 +102,10 @@ class IQBlitzAdapter:
             if not math.isfinite(payout) or payout <= 0:
                 continue
             found.append(asset)
-        return found
+        self._assets_cache = found
+        self._assets_cache_at = now
+        self._assets_cache_valid = True
+        return list(found)
 
     def get_blitz_asset(self, symbol, seconds=30):
         symbol = str(symbol or "").strip().upper()
@@ -128,7 +138,7 @@ class IQBlitzAdapter:
             raise BlitzAdapterError("valor_invalido") from None
         if not math.isfinite(amount) or amount <= 0 or amount > float(balance["amount"]):
             raise BlitzAdapterError("saldo_ou_valor_invalido")
-        asset = next((a for a in self.blitz_assets(seconds) if a.get("symbol") == symbol), None)
+        asset = next((a for a in self.blitz_assets(seconds, refresh=True) if a.get("symbol") == symbol), None)
         if asset is None:
             raise BlitzAdapterError("ativo_blitz_30s_indisponivel")
         extras = asset.get("extras") or {}

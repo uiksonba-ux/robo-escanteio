@@ -14,15 +14,13 @@ from zoneinfo import ZoneInfo
 
 from flask import Flask, jsonify, request
 from iq_option_client import IQOptionClient
-from blitz_signal import signal_on_third_candle
-from iq_blitz_client import IQBlitzAdapter, BlitzAdapterError
 
 
 # ============================================================
 # VERSÃO
 # ============================================================
 
-VERSAO = "BASKARAIDO-IQ-PRACTICE-BLITZ-5S-30S-SINGLE-BANK-PREFLIGHT"
+VERSAO = "BASKARAIDO-IQ-PRACTICE-DIGITAL-30S-CANDLES-M1-PREFLIGHT"
 
 app = Flask(__name__)
 
@@ -133,11 +131,13 @@ EXECUTAR_ORDENS = env_bool(
     False
 )
 
-# Chave independente: Blitz só envia ordens quando esta variável for true.
-IQ_BLITZ_EXECUTAR_ORDENS = env_bool(
-    "IQ_BLITZ_EXECUTAR_ORDENS",
+# Chave específica Digital. Mantida desligada até validação completa do executor.
+IQ_DIGITAL_EXECUTAR_ORDENS = env_bool(
+    "IQ_DIGITAL_EXECUTAR_ORDENS",
     False
 )
+# Compatibilidade: nenhuma ordem Blitz deve ser enviada nesta versão.
+IQ_BLITZ_EXECUTAR_ORDENS = False
 
 
 # ============================================================
@@ -3235,81 +3235,114 @@ def disparar_sinal(ativo, direcao, score, timeframe, expiracao, filtro=None):
     }
     return disparar_sinais_bancas(ativo, [candidato], timeframe, expiracao)
 
-def registrar_sinal_blitz(ativo, sinal):
-    """Registra sinais confirmados; envio permanece bloqueado até validação integral."""
-    if not (EXECUTAR_ORDENS and IQ_BLITZ_EXECUTAR_ORDENS):
-        log.info(
-            "SINAL BLITZ CONFIRMADO | ativo=%s | direcao=%s | terceira_vela=%s | "
-            "ordem_enviada=false | motivo=ordens_desabilitadas | conta=PRACTICE",
-            ativo, sinal.direction, sinal.third_candle_from,
-        )
-        return False
-    # O caminho de compra/resultado ainda não passou pelo preflight integrado
-    # ao worker novo. Falhar fechado mesmo se alguém alterar as env vars.
-    log.error(
-        "ORDEM BLITZ BLOQUEADA | ativo=%s | motivo=executor_ainda_nao_validado",
-        ativo,
+def agregar_candles_30s(candles_5s):
+    """Agrupa seis candles completos e contíguos de 5s em candles de 30s."""
+    agora = int(time.time())
+    completos = []
+    for candle in candles_5s or []:
+        try:
+            inicio = int(candle["from"])
+            if inicio % 5 or inicio + 5 > agora:
+                continue
+            completos.append({
+                "from": inicio,
+                "open": float(candle["open"]),
+                "close": float(candle["close"]),
+                "max": float(candle["max"]),
+                "min": float(candle["min"]),
+            })
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    completos.sort(key=lambda item: item["from"])
+    grupos = {}
+    for candle in completos:
+        inicio_30 = (candle["from"] // 30) * 30
+        grupos.setdefault(inicio_30, []).append(candle)
+    resultado = []
+    for inicio, grupo in sorted(grupos.items()):
+        grupo.sort(key=lambda item: item["from"])
+        if len(grupo) != 6:
+            continue
+        if [item["from"] for item in grupo] != list(range(inicio, inicio + 30, 5)):
+            continue
+        resultado.append({
+            "from": inicio,
+            "open": grupo[0]["open"],
+            "close": grupo[-1]["close"],
+            "max": max(item["max"] for item in grupo),
+            "min": min(item["min"] for item in grupo),
+        })
+    return resultado
+
+
+def registrar_sinal_digital(ativo, direcao, candle_inicio):
+    """Registra o padrão Digital sem enviar ordens enquanto o executor não for validado."""
+    log.info(
+        "SINAL DIGITAL M1 | ativo=%s | direcao=%s | terceira_vela_30s=%s | "
+        "contrato=1m | conta=PRACTICE | ordem_enviada=false | motivo=executor_digital_em_validacao",
+        ativo, direcao, candle_inicio,
     )
-    return False
 
 
 def scanner_timeframe(timeframe):
-    """Scanner dedicado ao mercado Blitz; não chama o executor Digital legado."""
+    """Procura duas velas completas de 30s na mesma direção e sinaliza no início da terceira."""
     if int(timeframe) != 30:
-        log.error("SCANNER RECUSADO | timeframe=%s | somente Blitz 30s", timeframe)
+        log.error("SCANNER DIGITAL RECUSADO | timeframe=%s | esperado=30s", timeframe)
         return
-    log.info("SCANNER BLITZ INICIADO | candles=5s fechados | entrada na terceira vela | contrato=30s")
+    log.info(
+        "SCANNER DIGITAL INICIADO | base=5s | agregacao=30s | "
+        "confirmacao=2_velas | contrato=M1 | conta=PRACTICE"
+    )
+    processados = set()
     while True:
         try:
             with scanner_threads_lock:
                 scanner_atividade[timeframe] = time.monotonic()
-            if not garantir_blitz_practice():
-                time.sleep(10)
-                continue
-            ativos_scanner = listar_ativos_blitz()
-            if not ativos_scanner:
+            if not garantir_conexao():
                 time.sleep(5)
+                continue
+            ativos_scanner = listar_ativos_otc()
+            if not ativos_scanner:
+                time.sleep(3)
                 continue
             for ativo in ativos_scanner:
                 with scanner_threads_lock:
                     scanner_atividade[timeframe] = time.monotonic()
-                candles = obter_candles_blitz(ativo, 120)
-                if len(candles) < 2:
-                    time.sleep(0.2)
+                if ativo_digital_disponivel(ativo) is not True:
                     continue
-                try:
-                    sessao = blitz_api.client.session()
-                    offset_ms = float(sessao.get("server_time_offset_ms", 0) or 0)
-                except Exception:
-                    offset_ms = 0.0
-                agora_sinal = time.time() + offset_ms / 1000.0
-                segunda = candles[-1]
-                terceira_inicio = int(segunda["from"]) + 5
-                terceira = {
-                    "from": terceira_inicio,
-                    "open": float(segunda["close"]),
-                    "close": float(segunda["close"]),
-                    "max": float(segunda["close"]),
-                    "min": float(segunda["close"]),
-                }
-                sinal_blitz = signal_on_third_candle(
-                    candles[-2:] + [terceira], agora_sinal
-                )
-                if sinal_blitz is not None:
-                    chave = (ativo, sinal_blitz.third_candle_from)
-                    with estado_lock:
-                        novo_sinal = chave not in sinais_blitz_processados
-                        if novo_sinal:
-                            sinais_blitz_processados.add(chave)
-                            if len(sinais_blitz_processados) > 2000:
-                                sinais_blitz_processados.clear()
-                    if novo_sinal:
-                        registrar_sinal_blitz(ativo, sinal_blitz)
-                time.sleep(0.15)
-            time.sleep(0.2)
+                payout = obter_payout_digital(ativo, 1)
+                if payout is None or float(payout) <= 0:
+                    continue
+                candles_5s = obter_candles(ativo, 5, 180)
+                candles_30s = agregar_candles_30s(candles_5s)
+                if len(candles_30s) < 2:
+                    continue
+                agora = int(time.time())
+                terceira_inicio = (agora // 30) * 30
+                if not (terceira_inicio <= agora < terceira_inicio + 4):
+                    continue
+                anteriores = [c for c in candles_30s if c["from"] < terceira_inicio]
+                if len(anteriores) < 2:
+                    continue
+                primeira, segunda = anteriores[-2], anteriores[-1]
+                if primeira["from"] + 30 != segunda["from"] or segunda["from"] + 30 != terceira_inicio:
+                    continue
+                direcao_1 = "call" if primeira["close"] > primeira["open"] else "put" if primeira["close"] < primeira["open"] else None
+                direcao_2 = "call" if segunda["close"] > segunda["open"] else "put" if segunda["close"] < segunda["open"] else None
+                if not direcao_1 or direcao_1 != direcao_2:
+                    continue
+                chave = (ativo, terceira_inicio)
+                if chave in processados:
+                    continue
+                processados.add(chave)
+                if len(processados) > 5000:
+                    processados = set(sorted(processados, key=lambda item: item[1])[-2500:])
+                registrar_sinal_digital(ativo, direcao_1, terceira_inicio)
+                time.sleep(0.05)
+            time.sleep(0.15)
         except Exception as erro:
-            log.error("SCANNER BLITZ ERRO | tipo=%s", type(erro).__name__)
-            time.sleep(5)
+            log.error("SCANNER DIGITAL ERRO | tipo=%s", type(erro).__name__)
+            time.sleep(3)
 
 
 # ============================================================
@@ -3497,18 +3530,19 @@ def aguardar_portfolio_demo_sem_posicoes():
 
 
 def worker():
-    """Inicializa apenas a sessão Blitz PRACTICE; não abre cliente Digital legado."""
+    """Inicializa exclusivamente a sessão IQ Option Digital em PRACTICE."""
     log.info(
-        "WORKER BLITZ PRACTICE INICIADO | uma_banca=true | candles=5s | contrato=30s | "
-        "entrada=R$2 | gale=0 | ordens_bloqueadas=true"
+        "WORKER DIGITAL PRACTICE INICIADO | uma_banca=true | candles=30s | "
+        "contrato=M1 | entrada_base=R$2 | gale=loss+2_win-1 | max_gales=10 | "
+        "ordens_bloqueadas=true"
     )
-    while not garantir_blitz_practice():
+    while not garantir_conexao():
         time.sleep(10)
     iniciar_scanner(30, 0)
     threading.Thread(
         target=supervisor,
         daemon=True,
-        name="supervisor-blitz",
+        name="supervisor-digital",
     ).start()
 
 

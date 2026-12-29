@@ -1,0 +1,49 @@
+import threading
+
+import pytest
+
+from iq_option_client import IQOptionClient, IQOptionError
+
+
+class FakeStreamAPI:
+    def __init__(self, active_id=76):
+        self.active_id = active_id
+        self.started = []
+
+    def get_all_ACTIVES_OPCODE(self):
+        return {"EURUSD-OTC": self.active_id}
+
+    def start_candles_stream(self, symbol, interval, maxdict):
+        self.started.append((symbol, interval, maxdict))
+
+
+def make_client(api):
+    client = IQOptionClient.__new__(IQOptionClient)
+    client.api = api
+    client._lock = threading.RLock()
+    client._candle_streams = set()
+    client.check_connect = lambda: True
+    return client
+
+
+def test_blitz_stream_requires_catalog_opcode_match():
+    api = FakeStreamAPI(active_id=76)
+    client = make_client(api)
+    assert client.start_blitz_realtime_candles("EURUSD-OTC", 76, 5, 120)
+    assert api.started == [("EURUSD-OTC", 5, 120)]
+
+
+def test_blitz_stream_rejects_mismatched_opcode():
+    api = FakeStreamAPI(active_id=76)
+    client = make_client(api)
+    with pytest.raises(IQOptionError, match="BlitzActiveIdMismatch"):
+        client.start_blitz_realtime_candles("EURUSD-OTC", 77, 5, 120)
+    assert api.started == []
+
+
+def test_blitz_stream_does_not_start_duplicate_subscription():
+    api = FakeStreamAPI(active_id=76)
+    client = make_client(api)
+    client.start_blitz_realtime_candles("EURUSD-OTC", 76, 5, 120)
+    client.start_blitz_realtime_candles("EURUSD-OTC", 76, 5, 120)
+    assert api.started == [("EURUSD-OTC", 5, 120)]

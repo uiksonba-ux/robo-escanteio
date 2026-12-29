@@ -1,0 +1,127 @@
+"""Fail-closed adapter for IQ Option Blitz through cripsy-binary-api.
+
+This adapter is deliberately separate from the legacy Digital/Turbo client.
+It never switches accounts and never places an order unless explicitly enabled.
+"""
+import math
+import os
+
+
+class BlitzAdapterError(RuntimeError):
+    pass
+
+
+class IQBlitzAdapter:
+    def __init__(self, client, *, allow_orders=False):
+        self.client = client
+        self.allow_orders = bool(allow_orders)
+
+    @classmethod
+    def connect_practice(cls, email=None, password=None, *, allow_orders=False):
+        email = (email if email is not None else os.getenv("IQ_EMAIL", "")).strip()
+        password = password if password is not None else os.getenv("IQ_PASSWORD", "")
+        if not email or not password:
+            raise BlitzAdapterError("credenciais_iq_ausentes")
+        try:
+            from cripsy_binary_api import Client
+        except ImportError as exc:
+            raise BlitzAdapterError("dependencia_cripsy_ausente") from exc
+        client = Client.connect_iqoption(email, password, practice=True)
+        adapter = cls(client, allow_orders=allow_orders)
+        try:
+            adapter.assert_practice()
+        except Exception:
+            client.close()
+            raise
+        return adapter
+
+    def assert_practice(self):
+        if not self.client.is_connected():
+            raise BlitzAdapterError("iq_desconectada")
+        session = self.client.session()
+        account_type = str(session.get("account_type", "")).lower()
+        balance = self.client.balance()
+        balance_type = str(balance.get("account_type", "")).lower()
+        if account_type != "practice" or balance_type != "practice":
+            raise BlitzAdapterError("conta_nao_confirmada_practice")
+        amount = float(balance.get("amount", float("nan")))
+        if not math.isfinite(amount) or amount < 0:
+            raise BlitzAdapterError("saldo_practice_invalido")
+        return balance
+
+    def blitz_assets(self, seconds=30):
+        if int(seconds) != 30:
+            raise BlitzAdapterError("duracao_nao_autorizada")
+        assets = self.client.assets()
+        found = []
+        for asset in assets:
+            if not isinstance(asset, dict):
+                continue
+            if str(asset.get("class", "")).lower() != "blitz":
+                continue
+            if str(asset.get("status", "")).lower() != "open":
+                continue
+            extras = asset.get("extras") or {}
+            durations = extras.get("expiration_times_secs") or []
+            if 30 not in [int(value) for value in durations if str(value).isdigit()]:
+                continue
+            payout = asset.get("payout_percent")
+            try:
+                payout = float(payout)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if not math.isfinite(payout) or payout <= 0:
+                continue
+            found.append(asset)
+        return found
+
+    def preflight(self, symbol, amount, direction, seconds=30):
+        balance = self.assert_practice()
+        if int(seconds) != 30:
+            raise BlitzAdapterError("duracao_nao_autorizada")
+        if direction not in ("call", "put"):
+            raise BlitzAdapterError("direcao_invalida")
+        try:
+            amount = float(amount)
+        except (TypeError, ValueError, OverflowError):
+            raise BlitzAdapterError("valor_invalido") from None
+        if not math.isfinite(amount) or amount <= 0 or amount > float(balance["amount"]):
+            raise BlitzAdapterError("saldo_ou_valor_invalido")
+        asset = next((a for a in self.blitz_assets(seconds) if a.get("symbol") == symbol), None)
+        if asset is None:
+            raise BlitzAdapterError("ativo_blitz_30s_indisponivel")
+        extras = asset.get("extras") or {}
+        minimum = extras.get("min_amount")
+        maximum = extras.get("max_amount")
+        if minimum is not None and amount < float(minimum):
+            raise BlitzAdapterError("entrada_abaixo_do_minimo_blitz")
+        if maximum is not None and amount > float(maximum):
+            raise BlitzAdapterError("entrada_acima_do_maximo_blitz")
+        return asset
+
+    def buy_blitz(self, symbol, amount, direction, seconds=30):
+        if not self.allow_orders:
+            raise BlitzAdapterError("envio_de_ordens_desabilitado")
+        asset = self.preflight(symbol, amount, direction, seconds)
+        order_id = self.client.buy_blitz(
+            symbol=symbol,
+            amount=float(amount),
+            direction=direction,
+            seconds=30,
+            profit_percent=float(asset["payout_percent"]),
+        )
+        if not order_id:
+            raise BlitzAdapterError("ordem_sem_identificador")
+        return str(order_id)
+
+    def wait_result(self, order_id, timeout_secs=90):
+        result = self.client.wait_result(str(order_id), float(timeout_secs))
+        if isinstance(result, dict):
+            result = result.get("result", result.get("status", result))
+        normalized = str(result).lower()
+        if normalized not in ("win", "loss", "equal"):
+            raise BlitzAdapterError("resultado_blitz_pendente")
+        return normalized
+
+    def close(self):
+        self.client.close()

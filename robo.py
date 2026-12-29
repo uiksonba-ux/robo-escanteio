@@ -816,15 +816,18 @@ def garantir_blitz_practice(force_check=False):
 
             def conectar_blitz():
                 try:
-                    for host_iq in ("auth.iqoption.com", "iqoption.com"):
+                    testes_rede = {}
+                    for host_iq in ("auth.iqoption.com", "api.iqoption.com",
+                                    "iqoption.com", "ws.iqoption.com"):
                         teste = testar_conectividade_iq(host_iq)
+                        testes_rede[host_iq] = teste
                         log.info(
                             "REDE IQ DIAGNOSTICO | host=%s | dns=%s | tcp_443=%s | erro=%s | duracao_seg=%s",
                             host_iq, teste["dns"], teste["tcp"], teste["erro"], teste["duracao"],
                         )
-                        if not teste["tcp"]:
-                            tentativa["erro"] = "rede_sem_acesso_" + host_iq.replace(".", "_")
-                            return
+                    if not testes_rede["auth.iqoption.com"]["tcp"]:
+                        tentativa["erro"] = "rede_sem_acesso_auth_iqoption_com"
+                        return
                     cliente = IQBlitzAdapter.connect_practice(
                         IQ_EMAIL, IQ_PASSWORD, allow_orders=False
                     )

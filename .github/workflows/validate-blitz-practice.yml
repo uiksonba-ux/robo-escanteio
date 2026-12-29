@@ -21,8 +21,8 @@ jobs:
         with:
           python-version: "3.11"
       - name: Compile trading modules
-        run: python -m py_compile robo.py iq_option_client.py blitz_signal.py
+        run: python -m py_compile robo.py iq_option_client.py iq_blitz_client.py blitz_signal.py
       - name: Install offline test runner
         run: python -m pip install pytest
       - name: Run Blitz signal and adapter tests (no broker connection or orders)
-        run: python -m pytest tests/test_blitz_signal.py tests/test_iq_blitz_client.py -q
+        run: python -m pytest tests/test_blitz_signal.py tests/test_iq_blitz_client.py tests/test_iq_blitz_stream.py -q

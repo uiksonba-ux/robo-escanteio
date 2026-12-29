@@ -1760,8 +1760,9 @@ def executar_ordem(banca, ativo, valor, direcao, expiracao, profit_target=None):
         return False, motivo
 
     with _envios_digitais_lock:
-        if banca in _envios_digitais:
-            return consultar_confirmacao_envio(banca)
+        envio_ja_pendente = banca in _envios_digitais
+    if envio_ja_pendente:
+        return consultar_confirmacao_envio(banca)
 
     try:
         ativo = str(ativo).strip().upper()
@@ -3359,7 +3360,9 @@ def scanner_timeframe(timeframe):
                     continue
                 agora = int(time.time())
                 terceira_inicio = (agora // 30) * 30
-                if not (terceira_inicio <= agora < terceira_inicio + 4):
+                # O padrão continua válido durante a 3ª vela de 30s;
+                # isso evita perder sinais enquanto o scanner percorre os ativos.
+                if not (terceira_inicio <= agora < terceira_inicio + 30):
                     continue
                 anteriores = [c for c in candles_30s if c["from"] < terceira_inicio]
                 if len(anteriores) < 2:

@@ -3108,13 +3108,7 @@ def scanner_timeframe(
         "expiracao"
     ]
 
-    log.info(
-        "SCANNER M%s INICIADO | "
-        "Digital M%s",
-
-        timeframe,
-        expiracao
-    )
+    log.info("SCANNER BLITZ INICIADO | candles=5s | contrato=30s | conta=PRACTICE")
 
     while True:
 
@@ -3128,13 +3122,7 @@ def scanner_timeframe(
                 time.sleep(10)
                 continue
 
-            log.info(
-                "VARREDURA M%s | "
-                "Digital M%s",
-
-                timeframe,
-                expiracao
-            )
+            log.debug("VARREDURA BLITZ | candles=5s | contrato=30s | PRACTICE")
 
             for ativo in listar_ativos_otc():
 
@@ -3211,13 +3199,10 @@ def scanner_timeframe(
                         expiracao,
                     )
 
-                time.sleep(
-                    INTERVALO_ENTRE_ATIVOS
-                )
+                time.sleep(0.05 if timeframe == 30 else INTERVALO_ENTRE_ATIVOS)
 
-            time.sleep(
-                INTERVALO_ANALISE
-            )
+            # A terceira vela dura apenas cinco segundos; 20s perderia os sinais.
+            time.sleep(0.2 if timeframe == 30 else INTERVALO_ANALISE)
 
         except Exception as e:
 

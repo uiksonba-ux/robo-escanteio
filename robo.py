@@ -3170,7 +3170,7 @@ def scanner_timeframe(
                     agora_sinal = float(relogio_iq) if relogio_iq else time.time()
                     sinal_blitz = signal_on_third_candle(candles, agora_sinal)
                     if sinal_blitz is None:
-                        time.sleep(INTERVALO_ENTRE_ATIVOS)
+                        time.sleep(0.05)
                         continue
                     chave_sinal = (ativo, sinal_blitz.third_candle_from)
                     with estado_lock:

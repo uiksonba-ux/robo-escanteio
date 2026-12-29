@@ -741,16 +741,19 @@ def garantir_conexao():
 
 
 def garantir_blitz_practice(force_check=False):
-    """Mantém sessão Blitz PRACTICE; checagem forçada antes de cada ordem."""
+    """Mantém uma única sessão Cripsy Blitz, sem depender do cliente Digital legado."""
     global blitz_api, blitz_practice_last_check
     with blitz_api_lock:
         try:
             if blitz_api is not None:
                 if force_check or time.monotonic() - blitz_practice_last_check >= 10:
-                    blitz_api.assert_practice()
+                    saldo = blitz_api.assert_practice()
                     blitz_practice_last_check = time.monotonic()
+                    log.info("SESSAO BLITZ VERIFICADA | conta=PRACTICE | moeda=%s",
+                             str(saldo.get("currency", "desconhecida")))
                 return True
-        except Exception:
+        except Exception as erro:
+            log.warning("SESSAO BLITZ PERDIDA | tipo=%s", type(erro).__name__)
             try:
                 blitz_api.close()
             except Exception:
@@ -758,23 +761,17 @@ def garantir_blitz_practice(force_check=False):
             blitz_api = None
             blitz_practice_last_check = 0.0
         try:
-            blitz_api = IQBlitzAdapter.connect_practice(
-                IQ_EMAIL, IQ_PASSWORD, allow_orders=IQ_BLITZ_EXECUTAR_ORDENS
+            cliente = IQBlitzAdapter.connect_practice(
+                IQ_EMAIL, IQ_PASSWORD, allow_orders=False
             )
-            saldo_blitz = blitz_api.assert_practice()
+            saldo = cliente.assert_practice()
+            blitz_api = cliente
             blitz_practice_last_check = time.monotonic()
-            if api is not None:
-                moeda_blitz = str(saldo_blitz.get("currency", "")).upper()
-                moeda_legada = str(getattr(api, "currency", "")).upper()
-                if moeda_blitz and moeda_legada and moeda_blitz != moeda_legada:
-                    blitz_api.close()
-                    blitz_api = None
-                    blitz_practice_last_check = 0.0
-                    raise BlitzAdapterError("moedas_das_sessoes_diferentes")
-            log.info("SESSAO BLITZ CONECTADA | conta=PRACTICE | ordens_habilitadas=%s",
-                     IQ_BLITZ_EXECUTAR_ORDENS)
+            log.info("SESSAO BLITZ CONECTADA | conta=PRACTICE | moeda=%s | ordens_habilitadas=false",
+                     str(saldo.get("currency", "desconhecida")))
             return True
         except Exception as erro:
+            # Não registrar mensagem upstream: pode conter dados de sessão.
             log.error("SESSAO BLITZ INDISPONIVEL | tipo=%s", type(erro).__name__)
             blitz_api = None
             blitz_practice_last_check = 0.0
@@ -783,7 +780,7 @@ def garantir_blitz_practice(force_check=False):
 
 def listar_ativos_blitz():
     global ativos_blitz_cache, ativos_blitz_cache_at
-    if not garantir_practice() or not garantir_blitz_practice():
+    if not garantir_blitz_practice():
         return []
     agora = time.monotonic()
     if ativos_blitz_cache and agora - ativos_blitz_cache_at < 10:
@@ -791,11 +788,12 @@ def listar_ativos_blitz():
     try:
         ativos = sorted(
             str(item["symbol"]).upper()
-            for item in blitz_api.blitz_assets(30)
+            for item in blitz_api.blitz_assets(30, refresh=True)
             if item.get("symbol")
         )
         ativos_blitz_cache = ativos
         ativos_blitz_cache_at = agora
+        log.info("CATALOGO BLITZ ATUALIZADO | ativos_30s=%s", len(ativos))
         return list(ativos)
     except Exception as erro:
         log.warning("CATALOGO BLITZ INDISPONIVEL | tipo=%s", type(erro).__name__)
@@ -803,19 +801,17 @@ def listar_ativos_blitz():
 
 
 def obter_candles_blitz(ativo, quantidade=120):
-    """Read the live 5s IQ websocket stream for a catalog-confirmed Blitz asset."""
+    """Obtém candles fechados de 5s pela mesma sessão Blitz PRACTICE."""
     try:
-        asset = blitz_api.get_blitz_asset(ativo, seconds=30)
-        opcode = int(asset["opcode"])
-        api.start_blitz_realtime_candles(
-            ativo, opcode, interval=5, maxdict=max(120, int(quantidade))
-        )
-        candles = api.get_realtime_candles(ativo, interval=5)
+        if not garantir_blitz_practice():
+            return []
+        blitz_api.get_blitz_asset(ativo, seconds=30)
+        candles = blitz_api.candles(ativo, interval=5, count=max(3, int(quantidade)))
         if not isinstance(candles, list):
             return []
         return candles[-int(quantidade):]
     except Exception as erro:
-        log.warning("STREAM BLITZ 5S INDISPONIVEL | ativo=%s | tipo=%s",
+        log.warning("CANDLES BLITZ 5S INDISPONIVEIS | ativo=%s | tipo=%s",
                     ativo, type(erro).__name__)
         return []
 
@@ -3133,136 +3129,80 @@ def disparar_sinal(ativo, direcao, score, timeframe, expiracao, filtro=None):
     }
     return disparar_sinais_bancas(ativo, [candidato], timeframe, expiracao)
 
-def scanner_timeframe(
-    timeframe
-):
+def registrar_sinal_blitz(ativo, sinal):
+    """Registra sinais confirmados; envio permanece bloqueado até validação integral."""
+    if not (EXECUTAR_ORDENS and IQ_BLITZ_EXECUTAR_ORDENS):
+        log.info(
+            "SINAL BLITZ CONFIRMADO | ativo=%s | direcao=%s | terceira_vela=%s | "
+            "ordem_enviada=false | motivo=ordens_desabilitadas | conta=PRACTICE",
+            ativo, sinal.direction, sinal.third_candle_from,
+        )
+        return False
+    # O caminho de compra/resultado ainda não passou pelo preflight integrado
+    # ao worker novo. Falhar fechado mesmo se alguém alterar as env vars.
+    log.error(
+        "ORDEM BLITZ BLOQUEADA | ativo=%s | motivo=executor_ainda_nao_validado",
+        ativo,
+    )
+    return False
 
-    cfg = TIMEFRAMES[
-        timeframe
-    ]
 
-    segundos = cfg[
-        "segundos"
-    ]
-
-    expiracao = cfg[
-        "expiracao"
-    ]
-
-    log.info("SCANNER BLITZ INICIADO | candles=5s | contrato=30s | conta=PRACTICE")
-
+def scanner_timeframe(timeframe):
+    """Scanner dedicado ao mercado Blitz; não chama o executor Digital legado."""
+    if int(timeframe) != 30:
+        log.error("SCANNER RECUSADO | timeframe=%s | somente Blitz 30s", timeframe)
+        return
+    log.info("SCANNER BLITZ INICIADO | candles=5s fechados | entrada na terceira vela | contrato=30s")
     while True:
-
         try:
-
             with scanner_threads_lock:
                 scanner_atividade[timeframe] = time.monotonic()
-
-            if timeframe == 30:
-                ativos_scanner = listar_ativos_blitz()
-                if not ativos_scanner:
-                    time.sleep(5)
-                    continue
-            else:
-                if not garantir_conexao():
-                    time.sleep(10)
-                    continue
-                ativos_scanner = listar_ativos_otc()
-
-            log.debug("VARREDURA BLITZ | candles=5s | contrato=30s | PRACTICE")
-
+            if not garantir_blitz_practice():
+                time.sleep(10)
+                continue
+            ativos_scanner = listar_ativos_blitz()
+            if not ativos_scanner:
+                time.sleep(5)
+                continue
             for ativo in ativos_scanner:
-
                 with scanner_threads_lock:
                     scanner_atividade[timeframe] = time.monotonic()
-
-                with estado_lock:
-
-                    existe_banca_livre = any(
-                        timeframe in TIMEFRAME_POR_BANCA.get(banca, ())
-                        and not estado_frentes[banca]["ocupada"]
-                        and not estado_frentes[banca].get("pre_stop_loss_ativo", False)
-                        for banca in bancas_ativas_locked()
-                    )
-
-                if not existe_banca_livre:
-                    break
-
-                if esta_bloqueado(
-                    ativo,
-                    expiracao
-                ):
-
+                candles = obter_candles_blitz(ativo, 120)
+                if len(candles) < 2:
+                    time.sleep(0.2)
                     continue
-
-                with estado_lock:
-
-                    if ativo in ativos_em_uso:
-                        continue
-
-                candles = (
-                    obter_candles_blitz(ativo, cfg["quantidade_candles"])
-                    if timeframe == 30
-                    else obter_candles(
-                        ativo,
-                        cfg["granularidade_candles"],
-                        cfg["quantidade_candles"],
-                    )
+                try:
+                    sessao = blitz_api.client.session()
+                    offset_ms = float(sessao.get("server_time_offset_ms", 0) or 0)
+                except Exception:
+                    offset_ms = 0.0
+                agora_sinal = time.time() + offset_ms / 1000.0
+                segunda = candles[-1]
+                terceira_inicio = int(segunda["from"]) + 5
+                terceira = {
+                    "from": terceira_inicio,
+                    "open": float(segunda["close"]),
+                    "close": float(segunda["close"]),
+                    "max": float(segunda["close"]),
+                    "min": float(segunda["close"]),
+                }
+                sinal_blitz = signal_on_third_candle(
+                    candles[-2:] + [terceira], agora_sinal
                 )
-                if cfg["agrupar_minutos"] > 1:
-                    candles = agrupar_candles(candles, cfg["agrupar_minutos"])
-
-                if timeframe == 30:
-                    if len(candles) < 3:
-                        time.sleep(0.05 if timeframe == 30 else INTERVALO_ENTRE_ATIVOS)
-                        continue
-                    cliente = api
-                    relogio_iq = getattr(getattr(getattr(cliente, "api", None), "timesync", None), "server_timestamp", None)
-                    agora_sinal = float(relogio_iq) if relogio_iq else time.time()
-                    sinal_blitz = signal_on_third_candle(candles, agora_sinal)
-                    if sinal_blitz is None:
-                        time.sleep(0.05)
-                        continue
-                    chave_sinal = (ativo, sinal_blitz.third_candle_from)
+                if sinal_blitz is not None:
+                    chave = (ativo, sinal_blitz.third_candle_from)
                     with estado_lock:
-                        if chave_sinal in sinais_blitz_processados:
-                            continue
-                        sinais_blitz_processados.add(chave_sinal)
-                    resultado = {"candidatos": [{"direcao": sinal_blitz.direction, "score": 100, "filtro": "duas_velas_consecutivas_5s"}]}
-                    log.info("SINAL BLITZ 5S | ativo=%s | direcao=%s | vela3=%s | entrada=30s | PRACTICE", ativo, sinal_blitz.direction, sinal_blitz.third_candle_from)
-                else:
-                    if len(candles) < 60:
-                        time.sleep(INTERVALO_ENTRE_ATIVOS)
-                        continue
-                    resultado = analisar(candles, ativo=ativo, timeframe=timeframe)
-
-                if resultado:
-                    for candidato in resultado["candidatos"]:
-                        log.info(
-                            "CANDIDATO | %s | M%s | filtro=%s | direção=%s | score=%s",
-                            ativo, timeframe, candidato["filtro"],
-                            candidato["direcao"], candidato["score"],
-                        )
-                    disparar_sinais_bancas(
-                        ativo,
-                        resultado["candidatos"],
-                        timeframe,
-                        expiracao,
-                    )
-
-                time.sleep(0.05 if timeframe == 30 else INTERVALO_ENTRE_ATIVOS)
-
-            # A terceira vela dura apenas cinco segundos; 20s perderia os sinais.
-            time.sleep(0.2 if timeframe == 30 else INTERVALO_ANALISE)
-
-        except Exception as e:
-
-            log.error(
-                "SCANNER M%s ERRO | %s",
-                timeframe,
-                type(e).__name__
-            )
-
+                        novo_sinal = chave not in sinais_blitz_processados
+                        if novo_sinal:
+                            sinais_blitz_processados.add(chave)
+                            if len(sinais_blitz_processados) > 2000:
+                                sinais_blitz_processados.clear()
+                    if novo_sinal:
+                        registrar_sinal_blitz(ativo, sinal_blitz)
+                time.sleep(0.15)
+            time.sleep(0.2)
+        except Exception as erro:
+            log.error("SCANNER BLITZ ERRO | tipo=%s", type(erro).__name__)
             time.sleep(5)
 
 
@@ -3451,27 +3391,18 @@ def aguardar_portfolio_demo_sem_posicoes():
 
 
 def worker():
-
+    """Inicializa apenas a sessão Blitz PRACTICE; não abre cliente Digital legado."""
     log.info(
-        "WORKER BLITZ PRACTICE INICIADO | uma_banca=true | candles=5s | contrato=30s | entrada=R$2 | gale=0"
+        "WORKER BLITZ PRACTICE INICIADO | uma_banca=true | candles=5s | contrato=30s | "
+        "entrada=R$2 | gale=0 | ordens_bloqueadas=true"
     )
-
-    while not conectar():
-
+    while not garantir_blitz_practice():
         time.sleep(10)
-
-    aguardar_portfolio_demo_sem_posicoes()
-
-    for indice, timeframe in enumerate(sorted(TIMEFRAMES)):
-        iniciar_scanner(
-            timeframe,
-            indice * 2
-        )
-
+    iniciar_scanner(30, 0)
     threading.Thread(
         target=supervisor,
         daemon=True,
-        name="supervisor-scanners"
+        name="supervisor-blitz",
     ).start()
 
 
@@ -3549,8 +3480,8 @@ def home():
         "status":
             "online",
 
-        "deriv_conectada":
-            conectado(),
+        "iq_practice_conectada":
+            bool(blitz_api is not None and blitz_api.client.is_connected()),
 
         "conta":
             "PRACTICE",
@@ -3561,7 +3492,7 @@ def home():
             saldo,
 
         "execucao":
-            bool(EXECUTAR_ORDENS),
+            bool(EXECUTAR_ORDENS and IQ_BLITZ_EXECUTAR_ORDENS),
 
         "score_min":
             SCORE_MIN,
@@ -3580,12 +3511,9 @@ def home():
         "gestao": snapshot_gestao_global(),
 
         "mercado":
-            "DIGITAL",
+            "BLITZ",
 
-        "timeframes": {
-            f"M{timeframe}": f"Digital M{timeframe}"
-            for timeframe in sorted(TIMEFRAMES)
-        },
+        "timeframes": {"M30": "Blitz 30s (candles de 5s)"},
 
         "distribuicao":
             (
@@ -3746,7 +3674,7 @@ def health():
             "PRACTICE",
 
         "mercado":
-            "DIGITAL",
+            "BLITZ",
 
         **snapshot_gestao_global(),
         "estatisticas_ordens": estatisticas,
@@ -3760,13 +3688,12 @@ def health():
             DIFERENCA_MINIMA,
 
         "execucao":
-            EXECUTAR_ORDENS,
+            bool(EXECUTAR_ORDENS and IQ_BLITZ_EXECUTAR_ORDENS),
 
         "dia_brasil":
             agora_brasil().day,
 
-        "timeframes":
-            [f"M{timeframe}" for timeframe in sorted(TIMEFRAMES)],
+        "timeframes": ["Blitz 30s (candles de 5s)"],
 
         "bancas":
             QTD_BANCAS,

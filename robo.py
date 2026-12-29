@@ -317,17 +317,11 @@ def obter_entrada_base(saldo=None, banca=None):
 _TIMEFRAMES_NATIVOS = {1}
 TIMEFRAMES = {
     timeframe: {
-        "segundos": timeframe * 60,
-        "expiracao": timeframe,
-        "granularidade_candles": (
-            timeframe * 60 if timeframe in _TIMEFRAMES_NATIVOS else 60
-        ),
-        "quantidade_candles": (
-            100 if timeframe in _TIMEFRAMES_NATIVOS else timeframe * 61
-        ),
-        "agrupar_minutos": (
-            1 if timeframe in _TIMEFRAMES_NATIVOS else timeframe
-        ),
+        "segundos": 5,
+        "expiracao": 30,
+        "granularidade_candles": 5,
+        "quantidade_candles": 120,
+        "agrupar_minutos": 1,
     }
     for timeframe in (1,)
 }
@@ -1578,7 +1572,9 @@ def executar_ordem(banca, ativo, valor, direcao, expiracao, profit_target=None):
     if direcao not in ("call", "put"):
         return recusar("direcao_invalida")
     if expiracao not in {cfg["expiracao"] for cfg in TIMEFRAMES.values()}:
-        return recusar("expiracao_digital_invalida")
+        return recusar("expiracao_blitz_invalida")
+    # Fail closed: never route Blitz signals through Digital/Turbo buy methods.
+    return recusar("blitz_api_nao_validada_sem_ordem")
     if esta_bloqueado(ativo, expiracao):
         with estado_lock:
             sinal_pareado_ativo = any(
@@ -2320,7 +2316,7 @@ def snapshot_gestao_global():
             "quantidade_bancas": len(BANCAS_SINAL),
             "quantidade_bancas_sinal_ativas": len(BANCAS_SINAL),
             "faixa_lucro_percentual_atual": round(percentual_lucro_atual_locked() * 100, 2),
-            "faixas_bancas": "Dez bancas; entrada-base R$ 10; WIN de sequência fechada reduz 1 gale, LOSS aumenta 1; máximo 10, multiplicador 2x; sem stops.",
+            "faixas_bancas": "Uma banca; Blitz 30s com velas de 5s; ordem bloqueada até validar API Blitz PRACTICE.",
             "bancas_sinal_ativas": list(BANCAS_SINAL),
             "filtros_sinais": assertividade_filtros["filtros"],
             "filtro_lider": assertividade_filtros["filtro_lider"],

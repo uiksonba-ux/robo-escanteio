@@ -750,6 +750,10 @@ def codigo_erro_blitz_seguro(erro):
         return "autenticacao_de_dois_fatores"
     if any(p in mensagem for p in ("credential", "password", "unauthorized", "authentication failed", "invalid login")):
         return "credenciais_rejeitadas_ou_login"
+    if "ws-connect" in mensagem:
+        return "timeout_handshake_websocket"
+    if "fase 'http'" in mensagem or "timeout http" in mensagem:
+        return "timeout_login_http"
     if "timeout" in mensagem or "timed out" in mensagem:
         return "timeout_do_broker"
     if any(p in mensagem for p in ("websocket", "tls", "dns", "connection refused", "network")):
@@ -784,7 +788,8 @@ def garantir_blitz_practice(force_check=False):
         if tentativa is None:
             tentativa = {"evento": threading.Event(), "adapter": None, "erro": None}
             _blitz_connect_attempt = tentativa
-            log.info("SESSAO BLITZ CONEXAO INICIADA | conta=PRACTICE | timeout_seg=25")
+            inicio_conexao = time.monotonic()
+            log.info("SESSAO BLITZ CONEXAO INICIADA | conta=PRACTICE | timeout_seg=150 | retries_limitados=true")
 
             def conectar_blitz():
                 try:
@@ -796,6 +801,8 @@ def garantir_blitz_practice(force_check=False):
                     tentativa["saldo"] = saldo
                 except Exception as erro:
                     tentativa["erro"] = codigo_erro_blitz_seguro(erro)
+                    log.warning("SESSAO BLITZ FALHA TECNICA | codigo=%s | duracao_seg=%.1f",
+                                tentativa["erro"], time.monotonic() - inicio_conexao)
                 finally:
                     tentativa["evento"].set()
 

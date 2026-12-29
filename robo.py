@@ -826,6 +826,22 @@ def garantir_blitz_practice(force_check=False):
                             host_iq, teste["dns"], teste["tcp"], teste["erro"], teste["duracao"],
                         )
                     if not testes_rede["auth.iqoption.com"]["tcp"]:
+                        # Teste sem credenciais: verifica se o host WSS acessível
+                        # também publica o endpoint HTTP de login.
+                        try:
+                            resposta_endpoint = requests.get(
+                                "https://ws.iqoption.com/api/v2/login",
+                                timeout=5,
+                                allow_redirects=False,
+                                headers={"Accept": "application/json"},
+                            )
+                            status_endpoint = resposta_endpoint.status_code
+                        except Exception as erro_endpoint:
+                            status_endpoint = "erro_" + type(erro_endpoint).__name__
+                        log.info(
+                            "IQ ENDPOINT ALTERNATIVO | host=ws.iqoption.com | path=/api/v2/login | status_sem_credenciais=%s",
+                            status_endpoint,
+                        )
                         tentativa["erro"] = "rede_sem_acesso_auth_iqoption_com"
                         return
                     cliente = IQBlitzAdapter.connect_practice(

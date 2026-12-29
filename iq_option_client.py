@@ -451,6 +451,51 @@ class IQOptionClient:
             self._candle_streams.add(symbol)
         return True
 
+    def start_blitz_realtime_candles(self, symbol, active_id, interval=5, maxdict=120):
+        """Start the 5s IQ websocket stream for a broker-confirmed Blitz asset.
+
+        Unlike Digital/Turbo candles, Blitz symbols are validated against the
+        Blitz catalog's opcode, not the Digital tradeability list.
+        """
+        if int(interval) != 5 or not 1 <= int(maxdict) <= 500:
+            raise IQOptionError("InvalidRealtimeCandleRequest")
+        symbol = str(symbol or "").upper()
+        try:
+            active_id = int(active_id)
+        except (TypeError, ValueError, OverflowError):
+            raise IQOptionError("InvalidBlitzActiveId") from None
+        if not symbol or active_id <= 0:
+            raise IQOptionError("InvalidBlitzActiveId")
+        with self._lock:
+            if not self.check_connect():
+                raise IQOptionError("Disconnected")
+            if symbol in self._candle_streams:
+                return True
+            mapper = getattr(self.api, "get_all_ACTIVES_OPCODE", None)
+            if not callable(mapper):
+                raise IQOptionError("BlitzActiveMapUnavailable")
+            try:
+                mapping = mapper()
+                mapped_id = mapping.get(symbol) if isinstance(mapping, dict) else None
+                if mapped_id is None or int(mapped_id) != active_id:
+                    updater = getattr(self.api, "update_ACTIVES_OPCODE", None)
+                    if callable(updater):
+                        updater()
+                        mapping = mapper()
+                        mapped_id = mapping.get(symbol) if isinstance(mapping, dict) else None
+                if mapped_id is None or int(mapped_id) != active_id:
+                    raise IQOptionError("BlitzActiveIdMismatch")
+                starter = getattr(self.api, "start_candles_stream", None)
+                if not callable(starter):
+                    raise IQOptionError("RealtimeCandleStreamUnavailable")
+                starter(symbol, 5, int(maxdict))
+            except IQOptionError:
+                raise
+            except Exception:
+                raise IQOptionError("RealtimeCandleStreamStartFailed") from None
+            self._candle_streams.add(symbol)
+        return True
+
     def get_realtime_candles(self, symbol, interval=5):
         """Return only the live 5-second stream maintained by iqoptionapi."""
         if int(interval) != 5:

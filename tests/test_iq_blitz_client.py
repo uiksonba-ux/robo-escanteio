@@ -95,3 +95,12 @@ def test_non_30_second_order_is_rejected():
 def test_result_must_be_final():
     adapter = IQBlitzAdapter(FakeClient())
     assert adapter.wait_result("order-123") == "win"
+
+
+def test_typed_rust_result_enum_is_normalized():
+    class TypedResultClient(FakeClient):
+        def wait_result(self, order_id, timeout_secs):
+            return {"Win": 1.7}
+
+    adapter = IQBlitzAdapter(TypedResultClient())
+    assert adapter.wait_result("order-123") == "win"

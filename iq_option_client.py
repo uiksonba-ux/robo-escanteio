@@ -483,10 +483,10 @@ class IQOptionClient:
                         updater()
                         mapping = mapper()
                         mapped_id = mapping.get(symbol) if isinstance(mapping, dict) else None
-                if mapped_id is None:
-                    # The Blitz catalog is the broker response of record. Add
-                    # only this missing symbol/id pair to iqoptionapi's lookup
-                    # table so its candle-stream helper can address the asset.
+                if mapped_id is None or int(mapped_id) != active_id:
+                    # The Blitz catalog is the broker response of record.
+                    # Refresh iqoptionapi's lookup for this confirmed asset,
+                    # including replacing a stale static opcode when necessary.
                     actives = getattr(OP_code, "ACTIVES", None)
                     if isinstance(actives, dict):
                         actives[symbol] = active_id

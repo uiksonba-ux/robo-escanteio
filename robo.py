@@ -719,8 +719,8 @@ def conectar():
             "🔄 A entrada permanece fixa em R$ 2 após WIN ou LOSS\n"
             "🛑 Sem stop loss e sem stop win\n"
             "🏁 Sem stop win\n"
-            "💵 Entrada-base R$ 10; progressão por banca até 10 gales, multiplicador 2x\n"
-            "⏳ Aguardar o vencimento do contrato para liquidar"
+            "💵 Entrada fixa de R$ 2 por operação; sem gale\n"
+            "⏳ Aguardar o vencimento do contrato Blitz de 30 segundos"
         )
         return True
     except Exception as erro:

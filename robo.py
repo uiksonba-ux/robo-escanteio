@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from flask import Flask, jsonify, request
 from iq_option_client import IQOptionClient
 from blitz_signal import signal_on_third_candle
+from iq_blitz_client import IQBlitzAdapter, BlitzAdapterError
 
 
 # ============================================================
@@ -369,6 +370,9 @@ TIMEFRAME_POR_BANCA = {
 # ============================================================
 
 api = None
+blitz_api = None
+blitz_api_lock = threading.RLock()
+_blitz_orders = {}
 
 api_lock = threading.RLock()
 connect_lock = threading.Lock()
@@ -724,6 +728,66 @@ def conectar():
 
 def garantir_conexao():
     return conectado() or conectar()
+
+
+def garantir_blitz_practice():
+    """Mantém sessão Blitz separada e confirma PRACTICE em cada recuperação."""
+    global blitz_api
+    with blitz_api_lock:
+        try:
+            if blitz_api is not None:
+                blitz_api.assert_practice()
+                return True
+        except Exception:
+            try:
+                blitz_api.close()
+            except Exception:
+                pass
+            blitz_api = None
+        try:
+            blitz_api = IQBlitzAdapter.connect_practice(
+                IQ_EMAIL, IQ_PASSWORD, allow_orders=EXECUTAR_ORDENS
+            )
+            if api is not None:
+                saldo_blitz = blitz_api.assert_practice()
+                moeda_blitz = str(saldo_blitz.get("currency", "")).upper()
+                moeda_legada = str(getattr(api, "currency", "")).upper()
+                if moeda_blitz and moeda_legada and moeda_blitz != moeda_legada:
+                    blitz_api.close()
+                    blitz_api = None
+                    raise BlitzAdapterError("moedas_das_sessoes_diferentes")
+            log.info("SESSAO BLITZ CONECTADA | conta=PRACTICE | ordens_habilitadas=%s",
+                     EXECUTAR_ORDENS)
+            return True
+        except Exception as erro:
+            log.error("SESSAO BLITZ INDISPONIVEL | tipo=%s", type(erro).__name__)
+            blitz_api = None
+            return False
+
+
+def listar_ativos_blitz():
+    if not garantir_blitz_practice():
+        return []
+    try:
+        return sorted(
+            str(item["symbol"]).upper()
+            for item in blitz_api.blitz_assets(30)
+            if item.get("symbol")
+        )
+    except Exception as erro:
+        log.warning("CATALOGO BLITZ INDISPONIVEL | tipo=%s", type(erro).__name__)
+        return []
+
+
+def obter_candles_blitz(ativo, quantidade=120):
+    if not garantir_blitz_practice():
+        return []
+    try:
+        return blitz_api.candles(ativo, interval=5, count=quantidade)
+    except Exception as erro:
+        log.warning("VELAS BLITZ 5S INDISPONIVEIS | ativo=%s | tipo=%s",
+                    ativo, type(erro).__name__)
+        return []
 
 
 def garantir_practice():
@@ -1576,8 +1640,29 @@ def executar_ordem(banca, ativo, valor, direcao, expiracao, profit_target=None):
         return recusar("direcao_invalida")
     if expiracao not in {cfg["expiracao"] for cfg in TIMEFRAMES.values()}:
         return recusar("expiracao_blitz_invalida")
-    # Fail closed: never route Blitz signals through Digital/Turbo buy methods.
-    return recusar("blitz_api_nao_validada_sem_ordem")
+    if expiracao == 30:
+        if esta_bloqueado(ativo, expiracao):
+            return recusar("ativo_bloqueado")
+        if not garantir_blitz_practice():
+            return recusar("sessao_blitz_practice_indisponivel")
+        try:
+            saldo_blitz = blitz_api.assert_practice()
+            saldo_disponivel = float(saldo_blitz["amount"])
+            if not math.isfinite(saldo_disponivel) or valor <= 0 or valor > saldo_disponivel:
+                return recusar("saldo_blitz_insuficiente")
+            order_id = blitz_api.buy_blitz(
+                ativo, valor, direcao, seconds=30
+            )
+            _blitz_orders[str(order_id)] = blitz_api
+            log.info("ORDEM BLITZ ACEITA | banca=%s | ativo=%s | direcao=%s | valor=%.2f | duracao=30s | order_id=%s | conta=PRACTICE",
+                     banca, ativo, direcao, valor, order_id)
+            return True, order_id
+        except Exception as erro:
+            log.warning("ORDEM BLITZ RECUSADA | banca=%s | ativo=%s | motivo=%s",
+                        banca, ativo, type(erro).__name__)
+            return False, "ordem_blitz_recusada"
+    # Never route other durations through the Blitz adapter.
+    return recusar("expiracao_blitz_invalida")
     if esta_bloqueado(ativo, expiracao):
         with estado_lock:
             sinal_pareado_ativo = any(
@@ -1708,6 +1793,33 @@ def _ler_resultado_digital(cliente, order_id):
 
 
 def aguardar_resultado(order_id):
+    blitz_cliente = _blitz_orders.get(str(order_id))
+    if blitz_cliente is not None:
+        inicio = time.monotonic()
+        while time.monotonic() - inicio < PRAZO_RESULTADO_DIGITAL:
+            try:
+                resultado_blitz = blitz_cliente.wait_result(str(order_id), timeout_secs=8)
+                status = resultado_blitz["status"]
+                lucro = float(resultado_blitz["net"])
+                if status not in ("win", "loss", "draw") or not math.isfinite(lucro):
+                    raise ValueError("resultado_blitz_invalido")
+                _blitz_orders.pop(str(order_id), None)
+                log.info("RESULTADO BLITZ %s | order_id=%s | liquido=%.2f | conta=PRACTICE",
+                         status.upper(), order_id, lucro)
+                return status, lucro
+            except BlitzAdapterError as erro:
+                if str(erro) == "resultado_blitz_pendente":
+                    continue
+                log.warning("RESULTADO BLITZ AINDA NAO CONFIRMADO | order_id=%s | tipo=%s",
+                            order_id, type(erro).__name__)
+            except Exception as erro:
+                log.warning("RESULTADO BLITZ AINDA NAO CONFIRMADO | order_id=%s | tipo=%s",
+                            order_id, type(erro).__name__)
+            time.sleep(0.5)
+        log.error("RESULTADO BLITZ PENDENTE | order_id=%s | banca deve permanecer bloqueada",
+                  order_id)
+        return "timeout", 0
+
     inicio = time.monotonic()
     while time.monotonic() - inicio < PRAZO_RESULTADO_DIGITAL:
         try:
@@ -3117,14 +3229,20 @@ def scanner_timeframe(
             with scanner_threads_lock:
                 scanner_atividade[timeframe] = time.monotonic()
 
-            if not garantir_conexao():
-
-                time.sleep(10)
-                continue
+            if timeframe == 30:
+                if not garantir_blitz_practice():
+                    time.sleep(5)
+                    continue
+                ativos_scanner = listar_ativos_blitz()
+            else:
+                if not garantir_conexao():
+                    time.sleep(10)
+                    continue
+                ativos_scanner = listar_ativos_otc()
 
             log.debug("VARREDURA BLITZ | candles=5s | contrato=30s | PRACTICE")
 
-            for ativo in listar_ativos_otc():
+            for ativo in ativos_scanner:
 
                 with scanner_threads_lock:
                     scanner_atividade[timeframe] = time.monotonic()
@@ -3153,10 +3271,14 @@ def scanner_timeframe(
                     if ativo in ativos_em_uso:
                         continue
 
-                candles = obter_candles(
-                    ativo,
-                    cfg["granularidade_candles"],
-                    cfg["quantidade_candles"],
+                candles = (
+                    obter_candles_blitz(ativo, cfg["quantidade_candles"])
+                    if timeframe == 30
+                    else obter_candles(
+                        ativo,
+                        cfg["granularidade_candles"],
+                        cfg["quantidade_candles"],
+                    )
                 )
                 if cfg["agrupar_minutos"] > 1:
                     candles = agrupar_candles(candles, cfg["agrupar_minutos"])

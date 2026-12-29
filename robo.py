@@ -1648,12 +1648,15 @@ def _preparar_envio_v2(cliente, ativo, valor, direcao, expiracao, profit_target=
 
 def executar_ordem(banca, ativo, valor, direcao, expiracao, profit_target=None):
     def recusar(motivo):
-        log.warning("ORDEM NAO ENVIADA | banca=%s | ativo=%s | motivo=%s", banca, ativo, motivo)
+        log.warning("ORDEM BLITZ NAO ENVIADA | banca=%s | ativo=%s | motivo=%s",
+                    banca, ativo, motivo)
         return False, motivo
+
     with _envios_digitais_lock:
         pendente = banca in _envios_digitais
     if pendente:
         return consultar_confirmacao_envio(banca)
+
     try:
         ativo = str(ativo).strip().upper()
         direcao = str(direcao).strip().lower()
@@ -1661,146 +1664,37 @@ def executar_ordem(banca, ativo, valor, direcao, expiracao, profit_target=None):
         expiracao = int(expiracao)
     except (TypeError, ValueError, OverflowError):
         return recusar("parametros_invalidos")
-    if not math.isfinite(valor):
-        return recusar("valor_ou_saldo_invalido")
+
+    if expiracao != 30:
+        return recusar("expiracao_blitz_invalida")
+    if not IQ_BLITZ_EXECUTAR_ORDENS:
+        return recusar("IQ_BLITZ_EXECUTAR_ORDENS=false")
+    if not math.isfinite(valor) or valor <= 0:
+        return recusar("valor_invalido")
     if direcao not in ("call", "put"):
         return recusar("direcao_invalida")
-    if expiracao not in {cfg["expiracao"] for cfg in TIMEFRAMES.values()}:
-        return recusar("expiracao_blitz_invalida")
-    if expiracao == 30:
-        if not IQ_BLITZ_EXECUTAR_ORDENS:
-            return recusar("IQ_BLITZ_EXECUTAR_ORDENS=false")
-        if esta_bloqueado(ativo, expiracao):
-            return recusar("ativo_bloqueado")
-        if not garantir_blitz_practice(force_check=True):
-            return recusar("sessao_blitz_practice_indisponivel")
-        try:
-            saldo_blitz = blitz_api.assert_practice()
-            saldo_disponivel = float(saldo_blitz["amount"])
-            if not math.isfinite(saldo_disponivel) or valor <= 0 or valor > saldo_disponivel:
-                return recusar("saldo_blitz_insuficiente")
-            order_id = blitz_api.buy_blitz(
-                ativo, valor, direcao, seconds=30
-            )
-            _blitz_orders[str(order_id)] = blitz_api
-            log.info("ORDEM BLITZ ACEITA | banca=%s | ativo=%s | direcao=%s | valor=%.2f | duracao=30s | order_id=%s | conta=PRACTICE",
-                     banca, ativo, direcao, valor, order_id)
-            return True, order_id
-        except Exception as erro:
-            log.warning("ORDEM BLITZ RECUSADA | banca=%s | ativo=%s | motivo=%s",
-                        banca, ativo, type(erro).__name__)
-            return False, "ordem_blitz_recusada"
-    # Never route other durations through the Blitz adapter.
-    if not EXECUTAR_ORDENS:
-        return recusar("EXECUTAR_ORDENS=false")
-    return recusar("expiracao_blitz_invalida")
     if esta_bloqueado(ativo, expiracao):
-        with estado_lock:
-            sinal_pareado_ativo = any(
-                dados["ocupada"] and dados["ativo"] == ativo
-                for dados in estado_frentes.values()
-            )
-        if not sinal_pareado_ativo:
-            return recusar("ativo_bloqueado")
+        return recusar("ativo_bloqueado")
     if not garantir_practice():
-        return recusar("sem_conexao")
-    cliente = api
-    estado, saldo = chamada_api_limitada("balance", lambda: _saldo_practice_sincrono(cliente),
-                                         PRAZO_CONSULTA_API, cliente)
+        return recusar("sessao_iq_practice_indisponivel")
+    if not garantir_blitz_practice(force_check=True):
+        return recusar("sessao_blitz_practice_indisponivel")
+
     try:
-        saldo = float(saldo) if estado == "ok" and not isinstance(saldo, bool) else float("nan")
-    except (TypeError, ValueError, OverflowError):
-        saldo = float("nan")
-    if not math.isfinite(saldo) or saldo < 0:
-        return recusar("saldo_indisponivel")
-    if valor > saldo or valor < converter_brl_para_conta(ENTRADA_MINIMA, cliente):
-        return recusar("saldo_insuficiente")
-    try:
-        disponibilidade = ativo_digital_disponivel(ativo)
-    except Exception as erro:
-        log.warning("DISPONIBILIDADE DIGITAL INDISPONIVEL | tipo=%s", type(erro).__name__)
-        return recusar("disponibilidade_digital_nao_confirmada")
-    if disponibilidade is False:
-        bloquear(ativo, expiracao, "instrumento digital fechado na IQ Option")
-        return recusar("instrumento_digital_fechado")
-    if disponibilidade is not True:
-        return recusar("disponibilidade_digital_nao_confirmada")
-    try:
-        payout = obter_payout_digital(ativo, expiracao, direcao, valor)
-    except Exception as erro:
-        log.warning("PAYOUT DIGITAL INDISPONIVEL | tipo=%s", type(erro).__name__)
-        payout = None
-    payout_confirmado = (
-        payout is not None and math.isfinite(float(payout)) and float(payout) > 0
-    )
-    if payout_confirmado:
-        payout = float(payout)
-        payout_log = "%.2f" % payout
-    else:
-        payout = None
-        payout_log = "NAO_CONFIRMADO"
-        log.warning(
-            "PAYOUT AUSENTE IGNORADO | somente PRACTICE | banca=%s | ativo=%s | stake=%.2f",
-            banca, ativo, valor
+        order_id = blitz_api.buy_blitz(ativo, valor, direcao, seconds=30)
+        _blitz_orders[str(order_id)] = blitz_api
+        log.info(
+            "ORDEM BLITZ ACEITA | banca=%s | ativo=%s | direcao=%s | "
+            "valor=%.2f | duracao=30s | order_id=%s | conta=PRACTICE",
+            banca, ativo, direcao, valor, order_id,
         )
-    try:
-        envio, motivo = _preparar_envio_v2(cliente, ativo, valor, direcao, expiracao, profit_target)
+        return True, order_id
     except Exception as erro:
-        log.warning("PREFLIGHT DIGITAL FALHOU | tipo=%s", type(erro).__name__)
-        return recusar("instrumento_ou_sessao_invalido")
-    if envio is None:
-        return recusar(motivo)
-    funcao_envio = envio["funcao"]
-    def invocar_envio():
-        log.info("ORDEM ENVIADA | banca=%s | ativo=%s | direcao=%s | expiracao=%s | valor=%.2f | payout=%s | conta=PRACTICE",
-                 banca, ativo, direcao, expiracao, valor, payout_log)
-        return funcao_envio()
-    envio.update(cliente=cliente, ativo=ativo, expiracao=expiracao, chave="envio_v2:" + banca,
-                 funcao=lambda: _enviar_na_sessao_practice(cliente, invocar_envio),
-                 submitted_at=time.time(), valor=valor, direcao=direcao,
-                 statement_attempt=0, statement_no_match_count=0)
-    # Reconfirmar o modo após consultas e imediatamente antes da única chamada.
-    if not garantir_practice():
-        return recusar("practice_nao_confirmada_antes_do_envio")
-    with _envios_digitais_lock:
-        _envios_digitais[banca] = envio
-    estado, resposta = chamada_api_limitada(envio["chave"], envio["funcao"],
-                                           PRAZO_ENVIO_DIGITAL, envio["cliente"])
-    if estado == "erro" and resposta == "_EnvioNaoRealizado":
-        with _envios_digitais_lock:
-            _envios_digitais.pop(banca, None)
-        return recusar("practice_ou_sessao_alterada_antes_do_envio")
-    if estado == "ok":
-        if envio["modo"] == "raw_v2":
-            if not isinstance(resposta, (str, int)) or isinstance(resposta, bool):
-                envio["falha_envio"] = True
-                return None, "request_id_nao_confirmado"
-            envio["request_id"] = resposta
-        else:
-            # A consulta terminal compartilha o normalizador e o bookkeeping.
-            envio["resposta_terminal"] = resposta
-            ok, resultado = consultar_confirmacao_envio(banca)
-            if ok is None:
-                log.error("ORDEM INDETERMINADA | banca=%s | motivo=%s | nao_reenviar=sim", banca, resultado)
-            return ok, resultado
-        inicio = time.monotonic()
-        while time.monotonic() - inicio < PRAZO_ENVIO_DIGITAL:
-            ok, resultado = consultar_confirmacao_envio(banca)
-            if ok is not None:
-                return ok, resultado
-            time.sleep(0.1)
-    if estado in ("erro", "timeout"):
-        # Timeout do wrapper também é ambíguo: a thread pode concluir o buy depois.
-        envio["falha_envio"] = True
-        envio["erro_envio"] = resposta if estado == "erro" else "Timeout"
-    log.error("ORDEM INDETERMINADA | banca=%s | ativo=%s | estado=%s | nao_reenviar=sim",
-              banca, ativo, estado)
-    return None, "envio_v2_sem_confirmacao"
-
-
-# ============================================================
-# RESULTADO DIGITAL
-# ============================================================
+        log.warning(
+            "ORDEM BLITZ RECUSADA | banca=%s | ativo=%s | motivo=%s",
+            banca, ativo, type(erro).__name__,
+        )
+        return False, "ordem_blitz_recusada"
 
 def _ler_resultado_digital(cliente, order_id):
     baixo = getattr(cliente, "api", None)

@@ -4,6 +4,7 @@ import math
 import logging
 import threading
 import hmac
+import socket
 from collections import deque
 import requests
 from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP, ROUND_UP
@@ -741,6 +742,28 @@ def garantir_conexao():
     return conectado() or conectar()
 
 
+def testar_conectividade_iq(host, porta=443, timeout=4.0):
+    """Diagnóstico TCP sem credenciais: separa DNS/egress de falha de login."""
+    inicio = time.monotonic()
+    try:
+        enderecos = socket.getaddrinfo(host, porta, type=socket.SOCK_STREAM)
+    except Exception as erro:
+        return {"dns": False, "tcp": False, "erro": type(erro).__name__,
+                "duracao": round(time.monotonic() - inicio, 2)}
+    ultimo_erro = "sem_endereco"
+    for familia, tipo, protocolo, _, endereco in enderecos[:4]:
+        try:
+            with socket.socket(familia, tipo, protocolo) as sock:
+                sock.settimeout(timeout)
+                sock.connect(endereco)
+            return {"dns": True, "tcp": True, "erro": None,
+                    "duracao": round(time.monotonic() - inicio, 2)}
+        except Exception as erro:
+            ultimo_erro = type(erro).__name__
+    return {"dns": True, "tcp": False, "erro": ultimo_erro,
+            "duracao": round(time.monotonic() - inicio, 2)}
+
+
 def codigo_erro_blitz_seguro(erro):
     """Traduz erros de login em códigos úteis sem expor mensagens/credenciais."""
     mensagem = str(erro or "").lower()
@@ -793,6 +816,15 @@ def garantir_blitz_practice(force_check=False):
 
             def conectar_blitz():
                 try:
+                    for host_iq in ("auth.iqoption.com", "iqoption.com"):
+                        teste = testar_conectividade_iq(host_iq)
+                        log.info(
+                            "REDE IQ DIAGNOSTICO | host=%s | dns=%s | tcp_443=%s | erro=%s | duracao_seg=%s",
+                            host_iq, teste["dns"], teste["tcp"], teste["erro"], teste["duracao"],
+                        )
+                        if not teste["tcp"]:
+                            tentativa["erro"] = "rede_sem_acesso_" + host_iq.replace(".", "_")
+                            return
                     cliente = IQBlitzAdapter.connect_practice(
                         IQ_EMAIL, IQ_PASSWORD, allow_orders=False
                     )

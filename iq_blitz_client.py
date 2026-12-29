@@ -5,6 +5,7 @@ It never switches accounts and never places an order unless explicitly enabled.
 """
 import math
 import os
+import time
 
 
 class BlitzAdapterError(RuntimeError):
@@ -77,7 +78,7 @@ class IQBlitzAdapter:
     def blitz_assets(self, seconds=30, refresh=False):
         if int(seconds) != 30:
             raise BlitzAdapterError("duracao_nao_autorizada")
-        now = __import__("time").monotonic()
+        now = time.monotonic()
         if (not refresh and self._assets_cache_valid
                 and now - self._assets_cache_at < 5.0):
             return list(self._assets_cache)

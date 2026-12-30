@@ -723,8 +723,8 @@ def conectar():
             f"💰 Saldo PRACTICE: {saldo:.2f} {moeda}\n"
             f"💵 Entrada principal: R$ {calcular_entrada_principal_brl(saldo, nova):.2f} ({entrada:.2f} {moeda})\n"
             "🏦 Uma banca virtual, um sinal por vez\n"
-            "⏱ Velas de 5 segundos | Contrato Blitz de 30 segundos\n"
-            f"📊 Ativos Blitz abertos: {len(ativos)}\n"
+            "⏱ Sinal em candles de 30 segundos (montados de candles de 5 segundos) | Contrato Digital M1\n"
+            f"📊 Ativos Digital disponíveis: {len(ativos)}\n"
             "💰 Entrada fixa de R$ 2\n"
             "🔄 A entrada permanece fixa em R$ 2 após WIN ou LOSS\n"
             "🛑 Sem stop loss e sem stop win\n"
@@ -2265,6 +2265,8 @@ def obter_limite_pre_stop_loss_conta(saldo=None):
     """Calcula o limite configurado de perda; zero desativa o pré-stop."""
     try:
         referencia = saldo if saldo is not None else ultimo_saldo_demo
+        if referencia is None:
+            return 0.0
         valor = Decimal(str(referencia))
         if not valor.is_finite() or valor <= 0:
             return 0.0
@@ -3890,7 +3892,7 @@ def health():
         "dia_brasil":
             agora_brasil().day,
 
-        "timeframes": ["Blitz 30s (candles de 5s)"],
+        "timeframes": ["Digital M1 (sinal em candles de 30s, base de 5s)"],
 
         "bancas":
             QTD_BANCAS,
@@ -3922,8 +3924,7 @@ log.info(
 )
 
 log.info(
-    "TIMEFRAMES = %s",
-    " + ".join(f"M{timeframe}" for timeframe in sorted(TIMEFRAMES))
+    "TIMEFRAME DE SINAL = candles de 30s (base de 5s) | CONTRATO = Digital M1"
 )
 
 log.info(
@@ -3950,7 +3951,7 @@ log.info(
 )
 
 log.info(
-    "DISTRIBUICAO = uma banca | um sinal por vez | contratos Blitz de 30s"
+    "DISTRIBUICAO = uma banca | um sinal por vez | contratos Digital M1"
 )
 
 log.info(

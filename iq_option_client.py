@@ -81,22 +81,29 @@ def _diagnosticar_rede_iq():
                 host, conectado, tentativas, erro or "nenhum", duracao
             )
 
-        # GET sem credenciais: apenas confirma se o endpoint HTTPS de login
-        # responde; 4xx também comprova que DNS/TLS/HTTP chegaram ao servidor.
-        try:
-            sessao = requests.Session()
-            sessao.trust_env = False
-            resposta = sessao.get(
-                "https://auth.iqoption.com/api/v2/login",
-                timeout=(3.0, 3.0),
-                allow_redirects=False,
-                verify=False,
-            )
-            log.info("IQ DIGITAL HTTP AUTH | status=%s", resposta.status_code)
-        except Exception as erro:
-            log.warning("IQ DIGITAL HTTP AUTH | falha=%s", type(erro).__name__)
-        finally:
-            _REDE_IQ_DIAGNOSTICO_FEITO = True
+        # Verifica primeiro a saída HTTPS geral e depois o endpoint da IQ.
+        # Usa a configuração padrão do requests (proxy do ambiente, se houver)
+        # e valida certificados TLS; nunca desativa a verificação SSL.
+        for nome, url in (
+            ("EGRESS", "https://www.google.com/generate_204"),
+            ("AUTH", "https://auth.iqoption.com/api/v2/login"),
+        ):
+            try:
+                resposta = requests.get(
+                    url,
+                    timeout=(4.0, 5.0),
+                    allow_redirects=False,
+                )
+                log.info("IQ DIGITAL HTTPS | destino=%s | status=%s",
+                         nome, resposta.status_code)
+            except requests.exceptions.ConnectTimeout:
+                log.warning("IQ DIGITAL HTTPS | destino=%s | falha=ConnectTimeout", nome)
+            except requests.exceptions.SSLError:
+                log.warning("IQ DIGITAL HTTPS | destino=%s | falha=SSLError", nome)
+            except requests.exceptions.RequestException as erro:
+                log.warning("IQ DIGITAL HTTPS | destino=%s | falha=%s",
+                            nome, type(erro).__name__)
+        _REDE_IQ_DIAGNOSTICO_FEITO = True
         return resultados
 
 

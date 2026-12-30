@@ -39,33 +39,65 @@ _FIAT_CODES = frozenset({
 })
 
 
+_REDE_IQ_DIAGNOSTICO_FEITO = False
+_REDE_IQ_DIAGNOSTICO_LOCK = threading.Lock()
+
+
 def _diagnosticar_rede_iq():
-    """Diagnóstico curto de DNS/TCP para separar bloqueio de rede de falha de login."""
-    resultados = {}
-    for host in ("auth.iqoption.com", "ws.iqoption.com", "api.iqoption.com"):
-        inicio = time.monotonic()
+    """Testa os hosts realmente usados pelo SDK oficial comunitário, uma vez por processo."""
+    global _REDE_IQ_DIAGNOSTICO_FEITO
+    with _REDE_IQ_DIAGNOSTICO_LOCK:
+        if _REDE_IQ_DIAGNOSTICO_FEITO:
+            return {}
+        resultados = {}
+        # IQ_Option conecta o WebSocket em iqoption.com e autentica por
+        # HTTPS em auth.iqoption.com/api/v2/login. Não usa ws.iqoption.com
+        # nem api.iqoption.com neste fluxo.
+        for host in ("iqoption.com", "auth.iqoption.com"):
+            inicio = time.monotonic()
+            try:
+                enderecos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+                conectado = False
+                ultimo_erro = "sem_endereco"
+                tentativas = 0
+                for familia, tipo, protocolo, _, endereco in enderecos[:4]:
+                    tentativas += 1
+                    try:
+                        with socket.socket(familia, tipo, protocolo) as sock:
+                            sock.settimeout(1.5)
+                            sock.connect(endereco)
+                        conectado = True
+                        break
+                    except Exception as erro:
+                        ultimo_erro = type(erro).__name__
+                resultados[host] = (conectado, None if conectado else ultimo_erro,
+                                     tentativas, round(time.monotonic() - inicio, 2))
+            except Exception as erro:
+                resultados[host] = (False, type(erro).__name__, 0,
+                                     round(time.monotonic() - inicio, 2))
+            conectado, erro, tentativas, duracao = resultados[host]
+            log.info(
+                "IQ DIGITAL REDE | host=%s | dns_tcp=%s | tentativas=%s | erro=%s | duracao_seg=%s",
+                host, conectado, tentativas, erro or "nenhum", duracao
+            )
+
+        # GET sem credenciais: apenas confirma se o endpoint HTTPS de login
+        # responde; 4xx também comprova que DNS/TLS/HTTP chegaram ao servidor.
         try:
-            enderecos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
-            conectado = False
-            ultimo_erro = "sem_endereco"
-            for familia, tipo, protocolo, _, endereco in enderecos[:2]:
-                try:
-                    with socket.socket(familia, tipo, protocolo) as sock:
-                        sock.settimeout(2.0)
-                        sock.connect(endereco)
-                    conectado = True
-                    break
-                except Exception as erro:
-                    ultimo_erro = type(erro).__name__
-            resultados[host] = (conectado, None if conectado else ultimo_erro,
-                                 round(time.monotonic() - inicio, 2))
+            sessao = requests.Session()
+            sessao.trust_env = False
+            resposta = sessao.get(
+                "https://auth.iqoption.com/api/v2/login",
+                timeout=(3.0, 3.0),
+                allow_redirects=False,
+                verify=False,
+            )
+            log.info("IQ DIGITAL HTTP AUTH | status=%s", resposta.status_code)
         except Exception as erro:
-            resultados[host] = (False, type(erro).__name__,
-                                 round(time.monotonic() - inicio, 2))
-        conectado, erro, duracao = resultados[host]
-        log.info("IQ DIGITAL REDE | host=%s | dns_tcp=%s | erro=%s | duracao_seg=%s",
-                 host, conectado, erro or "nenhum", duracao)
-    return resultados
+            log.warning("IQ DIGITAL HTTP AUTH | falha=%s", type(erro).__name__)
+        finally:
+            _REDE_IQ_DIAGNOSTICO_FEITO = True
+        return resultados
 
 
 class IQOptionClient:

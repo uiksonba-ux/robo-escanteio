@@ -4,6 +4,7 @@ This wrapper exposes the small interface robo.py needs and refuses to switch to
 REAL. IQ Option's community API is unofficial; keep this adapter isolated.
 """
 import logging
+import os
 import math
 import socket
 import threading
@@ -105,6 +106,13 @@ def _diagnosticar_rede_iq():
                             nome, type(erro).__name__)
         _REDE_IQ_DIAGNOSTICO_FEITO = True
         return resultados
+
+
+
+# Diagnóstico opcional de rede no boot, usado apenas em serviços de teste.
+# Não exige credenciais e nunca envia ordens.
+if os.getenv("IQ_NETWORK_DIAGNOSTIC_ON_START", "").strip().lower() in ("1", "true", "yes", "on"):
+    _diagnosticar_rede_iq()
 
 
 class IQOptionClient:

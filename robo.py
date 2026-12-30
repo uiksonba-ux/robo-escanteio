@@ -6,6 +6,7 @@ import threading
 import hmac
 import socket
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import requests
 from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP, ROUND_UP
 
@@ -3285,6 +3286,74 @@ def disparar_sinal(ativo, direcao, score, timeframe, expiracao, filtro=None):
     }
     return disparar_sinais_bancas(ativo, [candidato], timeframe, expiracao)
 
+# Ranking Digital M1. Cotações ausentes ou antigas nunca entram no ranking.
+TOP_PAYOUT_ATIVOS = 3
+PAYOUT_RANK_REFRESH_SECONDS = 10.0
+PAYOUT_RANK_MAX_AGE_SECONDS = 45.0
+_payout_rank_lock = threading.Lock()
+_payout_rank_thread = None
+_payout_rank_snapshot = (0.0, ())
+
+
+def selecionar_top_payouts(cotacoes):
+    """Ordena payouts líquidos válidos; desempata pelo símbolo."""
+    validos = {}
+    for ativo, payout in cotacoes:
+        if not isinstance(ativo, str) or not ativo or isinstance(payout, bool):
+            continue
+        try:
+            valor = float(payout)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(valor) and valor > 0:
+            validos[ativo] = valor
+    return tuple(sorted(validos.items(), key=lambda item: (-item[1], item[0]))[:TOP_PAYOUT_ATIVOS])
+
+
+def obter_top_payouts_digitais():
+    with _payout_rank_lock:
+        atualizado, ranking = _payout_rank_snapshot
+    if not atualizado or time.monotonic() - atualizado > PAYOUT_RANK_MAX_AGE_SECONDS:
+        return ()
+    return ranking
+
+
+def _atualizar_ranking_digital():
+    global _payout_rank_snapshot
+
+    def consultar(ativo):
+        try:
+            return ativo, obter_payout_digital(ativo, 1)
+        except Exception:
+            return ativo, None
+
+    while True:
+        inicio = time.monotonic()
+        try:
+            ativos = listar_ativos_otc() if api is not None else []
+            # O pool limita a concorrência das consultas já limitadas pelo cliente.
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                ranking = selecionar_top_payouts(pool.map(consultar, sorted(set(ativos))))
+            with _payout_rank_lock:
+                _payout_rank_snapshot = (inicio, ranking)
+            log.info("TOP PAYOUT DIGITAL M1 | ativos=%s", ranking)
+        except Exception as erro:
+            with _payout_rank_lock:
+                _payout_rank_snapshot = (0.0, ())
+            log.warning("RANKING DIGITAL INDISPONIVEL | tipo=%s", type(erro).__name__)
+        time.sleep(PAYOUT_RANK_REFRESH_SECONDS)
+
+
+def iniciar_ranking_digital():
+    global _payout_rank_thread
+    with _payout_rank_lock:
+        if _payout_rank_thread is None or not _payout_rank_thread.is_alive():
+            _payout_rank_thread = threading.Thread(
+                target=_atualizar_ranking_digital, name="ranking-digital-m1", daemon=True
+            )
+            _payout_rank_thread.start()
+
+
 def agregar_candles_30s(candles_5s):
     """Agrupa seis candles completos e contíguos de 5s em candles de 30s."""
     agora = int(time.time())
@@ -3326,7 +3395,10 @@ def agregar_candles_30s(candles_5s):
 
 
 def registrar_sinal_digital(ativo, direcao, candle_inicio):
-    """Encaminha o padrão confirmado ao motor de gestão quando a execução está habilitada."""
+    """Encaminha apenas sinais dos ativos no ranking Digital M1 atual."""
+    if ativo not in {simbolo for simbolo, _ in obter_top_payouts_digitais()}:
+        log.info("SINAL DIGITAL DESCARTADO | ativo=%s | motivo=fora_top_payout", ativo)
+        return False
     log.info(
         "SINAL DIGITAL CONFIRMADO | ativo=%s | direcao=%s | terceira_vela_30s=%s | "
         "contrato=M1 | conta=PRACTICE",
@@ -3350,6 +3422,7 @@ def scanner_timeframe(timeframe):
         "SCANNER DIGITAL INICIADO | base=5s | agregacao=30s | "
         "confirmacao=2_velas | contrato=M1 | conta=PRACTICE"
     )
+    iniciar_ranking_digital()
     processados = set()
     while True:
         try:
@@ -3358,7 +3431,7 @@ def scanner_timeframe(timeframe):
             if not garantir_conexao():
                 time.sleep(5)
                 continue
-            ativos_scanner = listar_ativos_otc()
+            ativos_scanner = [ativo for ativo, _ in obter_top_payouts_digitais()]
             if not ativos_scanner:
                 time.sleep(3)
                 continue

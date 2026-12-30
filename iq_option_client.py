@@ -5,6 +5,7 @@ REAL. IQ Option's community API is unofficial; keep this adapter isolated.
 """
 import logging
 import math
+import socket
 import threading
 import time
 from datetime import datetime, timedelta
@@ -36,6 +37,35 @@ _FIAT_CODES = frozenset({
     "PLN", "QAR", "RON", "RUB", "SAR", "SEK", "SGD", "THB", "TRY",
     "TWD", "UAH", "USD", "VND", "ZAR",
 })
+
+
+def _diagnosticar_rede_iq():
+    """Diagnóstico curto de DNS/TCP para separar bloqueio de rede de falha de login."""
+    resultados = {}
+    for host in ("auth.iqoption.com", "ws.iqoption.com", "api.iqoption.com"):
+        inicio = time.monotonic()
+        try:
+            enderecos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+            conectado = False
+            ultimo_erro = "sem_endereco"
+            for familia, tipo, protocolo, _, endereco in enderecos[:2]:
+                try:
+                    with socket.socket(familia, tipo, protocolo) as sock:
+                        sock.settimeout(2.0)
+                        sock.connect(endereco)
+                    conectado = True
+                    break
+                except Exception as erro:
+                    ultimo_erro = type(erro).__name__
+            resultados[host] = (conectado, None if conectado else ultimo_erro,
+                                 round(time.monotonic() - inicio, 2))
+        except Exception as erro:
+            resultados[host] = (False, type(erro).__name__,
+                                 round(time.monotonic() - inicio, 2))
+        conectado, erro, duracao = resultados[host]
+        log.info("IQ DIGITAL REDE | host=%s | dns_tcp=%s | erro=%s | duracao_seg=%s",
+                 host, conectado, erro or "nenhum", duracao)
+    return resultados
 
 
 class IQOptionClient:
@@ -78,6 +108,7 @@ class IQOptionClient:
     def connect(self):
         with self._lock:
             try:
+                _diagnosticar_rede_iq()
                 client = IQ_Option(self.email, self.password)
                 result = client.connect()
                 ok = bool(result[0]) if isinstance(result, (tuple, list)) else bool(result)

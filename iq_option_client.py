@@ -77,7 +77,7 @@ def _diagnosticar_rede_iq():
                 resultados[host] = (False, type(erro).__name__, 0,
                                      round(time.monotonic() - inicio, 2))
             conectado, erro, tentativas, duracao = resultados[host]
-            log.info(
+            log.warning(
                 "IQ DIGITAL REDE | host=%s | dns_tcp=%s | tentativas=%s | erro=%s | duracao_seg=%s",
                 host, conectado, tentativas, erro or "nenhum", duracao
             )

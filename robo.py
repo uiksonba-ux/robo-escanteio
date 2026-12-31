@@ -764,7 +764,7 @@ def ativo_digital_disponivel(ativo):
     if cliente is None or not isinstance(ativo, str):
         return None
     estado, resposta = chamada_api_limitada(
-        "digital_m1:" + ativo, lambda: cliente.confirmar_digital_m1(ativo), 9.0, cliente)
+        "digital_m1:" + ativo, lambda: cliente.confirmar_digital_m1(ativo), 20.0, cliente)
     return resposta if estado == "ok" and isinstance(resposta, bool) else None
 
 
@@ -781,7 +781,7 @@ def obter_payout_digital(ativo, expiracao, direcao=None, valor=None):
     estado, payout = chamada_api_limitada(
         "iq_payout:" + str(ativo) + ":" + str(expiracao),
         lambda: cliente.get_digital_payout(ativo, expiracao),
-        PRAZO_CONSULTA_API, cliente
+        20.0, cliente
     )
     if estado != "ok" or isinstance(payout, bool):
         log.warning("PAYOUT IQ OPTION INDISPONIVEL | ativo=%s | M%s | estado=%s",

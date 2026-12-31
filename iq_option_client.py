@@ -353,52 +353,65 @@ class IQOptionClient:
             pass
         raise IQOptionError("UsdBrlRateUnavailable")
 
-    @staticmethod
-    def _mercado_aberto(horarios, agora=None):
-        agora = time.time() if agora is None else agora
-        for horario in horarios:
-            if not isinstance(horario, dict):
-                continue
-            try:
-                inicio, fim = float(horario["open"]), float(horario["close"])
-            except (KeyError, TypeError, ValueError, OverflowError):
-                continue
-            if math.isfinite(inicio) and math.isfinite(fim) and inicio < agora < fim:
-                return True
-        return False
-
     def get_active_symbols(self, refresh=False):
-        """Lista pares Forex com sessão Digital aberta no catálogo da IQ Option."""
-        if refresh or not self._symbols_cache:
-            with self._lock:
-                if not self.check_connect():
-                    raise IQOptionError("Disconnected")
-                try:
-                    data = self.api.get_digital_underlying_list_data()
-                except Exception:
-                    raise IQOptionError("DigitalCatalogUnavailable") from None
-                rows = data.get("underlying") if isinstance(data, dict) else None
-                if not isinstance(rows, list):
-                    raise IQOptionError("DigitalCatalogUnavailable")
-                symbols = {}
-                for row in rows:
-                    if not isinstance(row, dict):
+        """Return currency-pair candidates from the current IQ Option catalog.
+
+        Binary/turbo names are used only as currency-pair candidates. Digital M1
+        availability is independently confirmed by the live payout probe before trading.
+        Keep the library’s canonical symbol and ID for Digital orders.
+        """
+        now = time.monotonic()
+        # Tradeability checks run on the scanner path. The upstream get_all_init()
+        # can block indefinitely, so never refresh the full catalog synchronously
+        # just because this five-minute cache expired. Refresh explicitly during
+        # startup/reconnect (refresh=True), then use that session snapshot.
+        if not refresh and self._symbols_cache:
+            return dict(self._symbols_cache)
+        with self._lock:
+            if not self.check_connect():
+                raise IQOptionError("Disconnected")
+            try:
+                init_info = self.api.get_all_init()
+            except Exception:
+                raise IQOptionError("DigitalCatalogUnavailable") from None
+            result = init_info.get("result") if isinstance(init_info, dict) else None
+            if not isinstance(result, dict):
+                raise IQOptionError("DigitalCatalogUnavailable")
+
+            symbols = {}
+            for market in ("binary", "turbo"):
+                market_data = result.get(market)
+                actives = market_data.get("actives") if isinstance(market_data, dict) else None
+                if not isinstance(actives, dict):
+                    continue
+                for raw_id, active in actives.items():
+                    if not isinstance(active, dict):
                         continue
-                    symbol = str(row.get("underlying") or "").strip().upper()
-                    schedule = row.get("schedule")
-                    if (not self._is_currency_pair(symbol) or symbol not in OP_code.ACTIVES
-                            or not isinstance(schedule, list)):
+                    if active.get("enabled") is False or active.get("is_suspended") is True:
                         continue
-                    symbols[symbol] = {"market": "digital", "schedule": schedule}
-                if not symbols:
-                    raise IQOptionError("DigitalCatalogUnavailable")
-                self._symbols_cache = symbols
-                self._symbols_cache_at = time.monotonic()
-        return {symbol: dict(info) for symbol, info in self._symbols_cache.items()
-                if self._mercado_aberto(info["schedule"])}
+                    raw_name = active.get("name")
+                    if not isinstance(raw_name, str):
+                        continue
+                    symbol = raw_name.split(".", 1)[-1].strip().upper()
+                    if symbol.endswith("-OP"):
+                        symbol = symbol[:-3]
+                    if not self._is_currency_pair(symbol) or symbol not in OP_code.ACTIVES:
+                        continue
+                    try:
+                        active_id = int(raw_id)
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+                    if active_id <= 0:
+                        continue
+                    symbols[symbol] = {"market": "digital", "candidate": True}
+        if not symbols:
+            raise IQOptionError("DigitalCatalogUnavailable")
+        self._symbols_cache = symbols
+        self._symbols_cache_at = now
+        return dict(symbols)
 
     def is_symbol_tradeable(self, symbol):
-        return str(symbol or "").strip().upper() in self.get_active_symbols()
+        return str(symbol or "").upper() in self.get_active_symbols()
 
     def get_candles(self, symbol, granularity, count, end):
         if granularity not in (60, 300, 900) or not 1 <= int(count) <= 500:

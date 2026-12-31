@@ -1533,13 +1533,15 @@ def consultar_confirmacao_envio(banca):
             _clientes_por_ordem[resultado] = envio["cliente"]
             with estado_lock:
                 stats["ordens_aceitas"] += 1
-                estado_frentes[banca]["ordens_aceitas"] += 1
+                if banca in estado_frentes:
+                    estado_frentes[banca]["ordens_aceitas"] += 1
             log.info("ORDEM ACEITA | banca=%s | ativo=%s | order_id=%s | conta=PRACTICE",
                      banca, envio["ativo"], resultado)
         else:
             with estado_lock:
                 stats["ordens_recusadas"] += 1
-                estado_frentes[banca]["ordens_recusadas"] += 1
+                if banca in estado_frentes:
+                    estado_frentes[banca]["ordens_recusadas"] += 1
             log.warning("ORDEM RECUSADA | banca=%s | ativo=%s | motivo=%s",
                         banca, envio["ativo"], resultado)
             bloquear(envio["ativo"], envio["expiracao"], resultado)
@@ -3417,6 +3419,39 @@ def worker_masaniello_practice():
             raise ValueError("referencia_invalida")
     except (ValueError, TypeError):
         log.error("MASANIELLO PARADO | referencia_invalida")
+        return
+
+    # Uma tentativa anterior pode ter sido aceita antes de uma falha local.
+    # Conciliar apenas por leitura, sem reenviar a compra.
+    desde = os.getenv("MASANIELLO_CONCILIAR_DESDE", "").strip()
+    if desde:
+        if EXECUTAR_ORDENS:
+            log.error("MASANIELLO PARADO | conciliacao_exige_ordens_pausadas")
+            return
+        try:
+            instante = float(desde)
+            cliente = api
+            envio = {"cliente": cliente, "submitted_at": instante,
+                     "ativo": os.environ["MASANIELLO_CONCILIAR_ATIVO"],
+                     "direcao": os.environ["MASANIELLO_CONCILIAR_DIRECAO"],
+                     "valor": float(os.environ["MASANIELLO_CONCILIAR_VALOR"])}
+            estado, transacoes = chamada_api_limitada(
+                "masaniello_conciliacao", lambda: cliente.get_statement(int(instante - 10)),
+                PRAZO_CONSULTA_API, cliente)
+            encontrados = _extrato_corresponde_ao_envio(transacoes, envio) if estado == "ok" else None
+            if encontrados is None or len(encontrados) != 1:
+                log.error("MASANIELLO CONCILIACAO PENDENTE | encontrados=%s | ordens=false",
+                          None if encontrados is None else len(encontrados))
+                return
+            identificador = encontrados[0]
+            resultado, lucro = aguardar_resultado(identificador)
+            if resultado not in ("win", "loss", "draw"):
+                log.error("MASANIELLO CONCILIACAO PENDENTE | order_id=%s | ordens=false", identificador)
+                return
+            log.info("MASANIELLO CONCILIADO | order_id=%s | resultado=%s | lucro_brl=%.2f | ordens=false",
+                     identificador, resultado, converter_conta_para_brl(lucro, cliente))
+        except Exception as erro:
+            log.error("MASANIELLO CONCILIACAO PENDENTE | tipo=%s", type(erro).__name__)
         return
 
     operacoes = wins = 0

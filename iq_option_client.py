@@ -527,7 +527,7 @@ class IQOptionClient:
                         fim //= 1000
                 except (TypeError, ValueError, OverflowError):
                     continue
-                if periodo != 60 or fim != expiracao:
+                if periodo != 60 or not agora <= fim <= agora + 60:
                     continue
                 for linha in instrumento.get("data") or []:
                     if not isinstance(linha, dict) or linha.get("strike") != "SPT":
@@ -542,8 +542,24 @@ class IQOptionClient:
                     break
             cache[symbol] = (time.monotonic() + (5 if confirmado else 15), confirmado)
             self._digital_m1_cache = cache
-            if not confirmado:
-                log.warning("DIGITAL M1 SEM INSTRUMENTO | ativo=%s", symbol)
+            if not confirmado and symbol == "AUDCAD-OTC":
+                resumo = []
+                for inst in (instrumentos or [])[:12]:
+                    if not isinstance(inst, dict):
+                        continue
+                    linhas = inst.get("data") or []
+                    exemplo = next((x for x in linhas if isinstance(x, dict) and x.get("strike") == "SPT"), {})
+                    resumo.append({
+                        "periodo": inst.get("period"), "delta": (
+                            int(inst["expiration"]) - agora if str(inst.get("expiration", "")).isdigit() else None),
+                        "campos": sorted(str(k) for k in exemplo),
+                        "lados": {d: {"tipo": type(exemplo.get(d)).__name__,
+                                      "spt": "SPT" in str((exemplo.get(d) or {}).get("symbol", "")),
+                                      "m1": "T1M" in str((exemplo.get(d) or {}).get("symbol", ""))}
+                                  for d in ("call", "put") if isinstance(exemplo.get(d, {}), dict)}
+                    })
+                log.warning("DIGITAL M1 ESTRUTURA | ativo=%s | exp_sdk_delta=%s | resumo=%s",
+                            symbol, expiracao - agora, resumo)
             return confirmado
 
     def get_digital_payout(self, symbol, duration, direction=None, amount=None):

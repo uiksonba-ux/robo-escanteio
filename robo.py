@@ -3443,13 +3443,15 @@ PAYOUT_MINIMO_MASANIELLO = 0.80
 
 
 def worker_gale_practice():
-    from gale_practice import entrada, atualizar
+    from gale_practice import BASE
     from decimal import Decimal
 
     try:
         partida = float(os.environ["GALE_SALDO_PARTIDA"])
+        saldo_reinicio = float(os.environ["GALE_SALDO_REINICIO"])
         stop_loss = Decimal("400.00")
-        if not math.isfinite(partida) or Decimal(str(partida)) <= stop_loss:
+        if (not math.isfinite(partida) or not math.isfinite(saldo_reinicio)
+                or Decimal(str(partida)) <= stop_loss or saldo_reinicio <= 0):
             raise ValueError("partida_invalida")
         piso = Decimal(str(partida)) - stop_loss
     except (KeyError, TypeError, ValueError):
@@ -3457,7 +3459,7 @@ def worker_gale_practice():
         return
 
     nivel = 2
-    pendente = Decimal("0.00")
+    aposta = BASE
     conferir_partida = True
     ultimo_minuto = None
     indice = 0
@@ -3478,8 +3480,8 @@ def worker_gale_practice():
                 time.sleep(10)
                 continue
             if conferir_partida:
-                if abs(saldo - partida) > 0.01:
-                    log.error("GALE PARADO | reconciliacao_necessaria | saldo=%.2f | partida=%.2f", saldo, partida)
+                if abs(saldo - saldo_reinicio) > 0.01:
+                    log.error("GALE PARADO | reconciliacao_necessaria | saldo=%.2f | partida=%.2f", saldo, saldo_reinicio)
                     return
                 conferir_partida = False
                 log.info("GALE PARTIDA | saldo=%.2f | nivel=2 | base=2 | stop_loss=%s | piso=%s | conta=PRACTICE", saldo, stop_loss, piso)
@@ -3523,7 +3525,7 @@ def worker_gale_practice():
             minuto = int(time.time()) // 60
             if minuto == ultimo_minuto:
                 continue
-            valor_brl = entrada(pendente, payout)
+            valor_brl = aposta
             estado, bruto = chamada_api_limitada(
                 "gale_saldo_pre", lambda: _saldo_practice_sincrono(cliente),
                 PRAZO_CONSULTA_API, cliente)
@@ -3544,8 +3546,8 @@ def worker_gale_practice():
                 log.info("GALE STOP LOSS | entrada_convertida_acima_do_limite=true")
                 return
             ultimo_minuto = minuto
-            log.info("GALE ENTRADA | nivel=%s | valor=%s | pendente=%s | payout=%.4f | origem=%s | ativo=%s",
-                     nivel, valor_brl, pendente, payout, origem, ativo)
+            log.info("GALE X2 ENTRADA | nivel=%s | valor=%s | payout=%.4f | origem=%s | ativo=%s",
+                     nivel, valor_brl, payout, origem, ativo)
             ok, identificador = executar_ordem("GALE", ativo, valor, direcao, 1)
             if ok is None:
                 log.error("GALE PARADO | envio_indeterminado | conciliacao_manual=true")
@@ -3559,9 +3561,14 @@ def worker_gale_practice():
                 log.error("GALE PARADO | liquidacao_indeterminada | order_id=%s", identificador)
                 return
             lucro_brl = converter_conta_para_brl(lucro, cliente)
-            nivel, pendente = atualizar(nivel, pendente, resultado, lucro_brl)
-            log.info("GALE RESULTADO | resultado=%s | lucro=%.2f | proximo_nivel=%s | pendente=%s",
-                     resultado, lucro_brl, nivel, pendente)
+            if resultado == "loss":
+                nivel += 1
+                aposta *= 2
+            elif resultado == "win":
+                nivel = max(0, nivel - 1)
+                aposta = max(BASE, (aposta / 2).quantize(Decimal("0.01")))
+            log.info("GALE X2 RESULTADO | resultado=%s | lucro=%.2f | proximo_nivel=%s | proxima_entrada=%s",
+                     resultado, lucro_brl, nivel, aposta)
             telegram(f"🧪 PRACTICE | {resultado.upper()} | R$ {lucro_brl:.2f} | próximo gale {nivel}")
         except Exception as erro:
             log.error("GALE PARADO | tipo=%s | verificar_carteira=true", type(erro).__name__)

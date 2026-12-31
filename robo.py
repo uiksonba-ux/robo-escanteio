@@ -1469,6 +1469,18 @@ def worker():
     while not conectar():
         time.sleep(10)
     aguardar_portfolio_demo_sem_posicoes()
+    while True:
+        confirmado = False
+        for ativo in listar_ativos_otc():
+            payout = obter_payout_digital(ativo, 1)
+            if payout is not None and math.isfinite(float(payout)) and 0 < float(payout) <= 1:
+                log.info("DIGITAL M1 CONFIRMADO | ativo=%s | payout=%.2f | somente_consulta=true", ativo, payout)
+                confirmado = True
+                break
+        if confirmado:
+            break
+        log.warning("DIGITAL M1 NAO CONFIRMADO | ordens_bloqueadas=true | nova_consulta=30s")
+        time.sleep(30)
     worker_gale_practice()
 
 

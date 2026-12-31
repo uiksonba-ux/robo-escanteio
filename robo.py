@@ -18,6 +18,7 @@ logging.getLogger("baskaraido-iq").setLevel(logging.INFO)
 PAYOUT_MINIMO = 0.80
 gestao_status = {"nivel": None, "pendente": None, "proxima_entrada": None}
 ultimo_saldo_demo = None
+ATIVOS = []
 historico_operacoes = deque(maxlen=100)
 
 

@@ -386,7 +386,7 @@ class IQOptionClient:
                         recebido.set()
                 except (TypeError, ValueError, IndexError):
                     pass
-                return anterior(*args)
+                return anterior(args[-1])
 
             ws.on_message = receber
             try:

@@ -3514,8 +3514,12 @@ def worker_masaniello_practice():
                 direcao = sinal["direcao"]
                 payout = obter_payout_digital(ativo, 1, direcao)
                 cotacoes += 1
-                if payout is not None and PAYOUT_MINIMO_MASANIELLO <= payout <= 1:
-                    escolhido = (ativo, direcao, round(payout, 4))
+                origem_payout = "iq_option"
+                if payout is None:
+                    payout = 0.83
+                    origem_payout = "estimado"
+                if PAYOUT_MINIMO_MASANIELLO <= payout <= 1:
+                    escolhido = (ativo, direcao, round(payout, 4), origem_payout)
                     break
                 if cotacoes >= 3:
                     break
@@ -3524,7 +3528,7 @@ def worker_masaniello_practice():
                          PAYOUT_MINIMO_MASANIELLO * 100)
                 time.sleep(15)
                 continue
-            ativo, direcao, payout = escolhido
+            ativo, direcao, payout, origem_payout = escolhido
             minuto = int(time.time()) // 60
             if minuto == ultimo_minuto:
                 continue
@@ -3558,8 +3562,8 @@ def worker_masaniello_practice():
                 log.info("MASANIELLO PARADO | limite_ou_minimo")
                 return
             ultimo_minuto = minuto
-            log.info("MASANIELLO ENTRADA | gale=%s | ciclo=%s/%s | wins=%s/%s | ativo=%s | valor=%.2f | payout=%.4f | saldo=%.2f",
-                     gale, operacoes, LIMITE, wins, ALVO, ativo, valor_brl, payout, saldo)
+            log.info("MASANIELLO ENTRADA | gale=%s | ciclo=%s/%s | wins=%s/%s | ativo=%s | valor=%.2f | payout=%.4f | origem_payout=%s | saldo=%.2f",
+                     gale, operacoes, LIMITE, wins, ALVO, ativo, valor_brl, payout, origem_payout, saldo)
             ok, identificador = executar_ordem("MASANIELLO", ativo, valor, direcao, 1)
             if ok is None:
                 log.error("MASANIELLO PARADO | envio_indeterminado | conciliacao_manual=true")

@@ -296,6 +296,10 @@ class IQOptionClient:
                     "amount": amount,
                     "shortcode": f"{direction}_{symbol}_{normalized_id}",
                     "contract_id": normalized_id,
+                    "position_status": str(position.get("status") or event.get("status") or "").lower(),
+                    "pnl_realized": position.get("pnl_realized", event.get("pnl_realized")),
+                    "close_profit": position.get("close_profit", event.get("close_profit")),
+                    "invest": position.get("invest", event.get("buy_amount")),
                 })
         return purchases
 

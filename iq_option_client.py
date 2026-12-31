@@ -359,7 +359,7 @@ class IQOptionClient:
         with self._lock:
             api = self.api.api
             api.underlying_list_data = None
-            request_id = (time.time_ns() // 1_000_000) % 1_000_000_000
+            request_id = "baskaraido_" + str(time.monotonic_ns())
             with self._diagnostico_strike("CATALOGO", request_id) as respostas:
                 api.send_websocket_request("sendMessage", {
                     "name": "get-underlying-list", "version": "2.0",
@@ -408,6 +408,7 @@ class IQOptionClient:
             if not isinstance(result, dict):
                 raise IQOptionError("DigitalCatalogUnavailable")
 
+            log.info("CATALOGO IQ CAMPOS | mercados=%s", sorted(str(k) for k in result))
             symbols = {}
             try:
                 catalogo = self._consultar_catalogo_digital()

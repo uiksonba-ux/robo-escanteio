@@ -354,6 +354,35 @@ class IQOptionClient:
             pass
         raise IQOptionError("UsdBrlRateUnavailable")
 
+    def _consultar_catalogo_digital(self):
+        """Obtém o catálogo Digital e suas sessões pelo canal da corretora."""
+        with self._lock:
+            api = self.api.api
+            api.underlying_list_data = None
+            request_id = "baskaraido_catalogo_" + str(time.monotonic_ns())
+            with self._diagnostico_strike("CATALOGO", request_id) as respostas:
+                api.send_websocket_request("sendMessage", {
+                    "name": "get-underlying-list", "version": "2.0",
+                    "body": {"type": "digital-option"}
+                }, request_id=request_id)
+                limite = time.monotonic() + 7
+                while time.monotonic() < limite:
+                    dados = api.underlying_list_data
+                    if isinstance(dados, dict) and isinstance(dados.get("underlying"), list):
+                        return dados["underlying"]
+                    for evento in respostas:
+                        msg = evento.get("msg")
+                        if isinstance(msg, dict):
+                            if isinstance(msg.get("underlying"), list):
+                                return msg["underlying"]
+                            resultado = msg.get("result")
+                            if isinstance(resultado, dict) and isinstance(resultado.get("underlying"), list):
+                                return resultado["underlying"]
+                            if msg.get("success") is False:
+                                return None
+                    time.sleep(0.1)
+            return None
+
     def get_active_symbols(self, refresh=False):
         """Return currency-pair candidates from the current IQ Option catalog.
 
@@ -380,6 +409,27 @@ class IQOptionClient:
                 raise IQOptionError("DigitalCatalogUnavailable")
 
             symbols = {}
+            try:
+                catalogo = self._consultar_catalogo_digital()
+            except Exception as exc:
+                log.warning("CATALOGO DIGITAL CONSULTA FALHOU | tipo=%s", type(exc).__name__)
+                catalogo = None
+            if catalogo:
+                for item in catalogo:
+                    if not isinstance(item, dict):
+                        continue
+                    symbol = str(item.get("underlying") or "").strip().upper()
+                    if not self._is_currency_pair(symbol) or symbol not in OP_code.ACTIVES:
+                        continue
+                    for horario in item.get("schedule") or []:
+                        try:
+                            aberto = float(horario["open"]) < time.time() < float(horario["close"])
+                        except (KeyError, TypeError, ValueError, OverflowError):
+                            continue
+                        if aberto:
+                            symbols[symbol] = {"market": "digital", "candidate": True}
+                            break
+                log.info("CATALOGO DIGITAL CONSULTADO | candidatos_abertos=%s", len(symbols))
             for market in ("binary", "turbo"):
                 market_data = result.get(market)
                 actives = market_data.get("actives") if isinstance(market_data, dict) else None

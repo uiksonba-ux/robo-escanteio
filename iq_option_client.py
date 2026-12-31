@@ -359,7 +359,7 @@ class IQOptionClient:
         with self._lock:
             api = self.api.api
             api.underlying_list_data = None
-            request_id = "baskaraido_catalogo_" + str(time.monotonic_ns())
+            request_id = (time.time_ns() // 1_000_000) % 1_000_000_000
             with self._diagnostico_strike("CATALOGO", request_id) as respostas:
                 api.send_websocket_request("sendMessage", {
                     "name": "get-underlying-list", "version": "2.0",
@@ -489,7 +489,7 @@ class IQOptionClient:
                 def filter(self, record):
                     try:
                         evento = json.loads(record.getMessage())
-                        if isinstance(evento, dict) and str(evento.get("request_id")) == request_id:
+                        if isinstance(evento, dict) and str(evento.get("request_id")) == str(request_id):
                             respostas.append(evento)
                     except (TypeError, ValueError):
                         pass
@@ -537,7 +537,7 @@ class IQOptionClient:
                 return cache[1]
             api = self.api.api
             try:
-                request_id = "baskaraido_m1_" + str(time.monotonic_ns())
+                request_id = (time.time_ns() // 1_000_000) % 1_000_000_000
                 with self._diagnostico_strike(symbol, request_id) as respostas:
                     api.strike_list = None
                     canal = api.get_strike_list

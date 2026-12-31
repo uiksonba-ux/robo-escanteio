@@ -461,8 +461,14 @@ class IQOptionClient:
                     status = msg.get("status") if isinstance(msg, dict) else None
                     codigo = msg.get("code") if isinstance(msg, dict) else None
                     codigo = codigo if isinstance(codigo, int) else "-"
-                    log.info("DIGITAL M1 RESPOSTA | ativo=%s | campos=%s | status=%s | codigo=%s",
-                             symbol, campos[:20], status if isinstance(status, int) else "-", codigo)
+                    razao = msg.get("reason") if isinstance(msg, dict) else None
+                    palavras = str(razao or "").split()
+                    razao_segura = " ".join(p for p in palavras[:12]
+                        if len(p) <= 24 and p.replace("_", "").replace("-", "").isalnum())
+                    sucesso = msg.get("success") if isinstance(msg, dict) else None
+                    log.info("DIGITAL M1 RESPOSTA | ativo=%s | sucesso=%s | motivo=%s | campos=%s | status=%s | codigo=%s",
+                             symbol, sucesso if isinstance(sucesso, bool) else "-", razao_segura or "-",
+                             campos[:20], status if isinstance(status, int) else "-", codigo)
                 else:
                     log.info("DIGITAL M1 SEM RESPOSTA CORRELACIONADA | ativo=%s", symbol)
 

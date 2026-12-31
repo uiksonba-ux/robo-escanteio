@@ -3474,6 +3474,11 @@ def worker_masaniello_practice():
                 return
             identificador = encontrados[0]
             log.info("MASANIELLO COMPRA LOCALIZADA | order_id=%s | ordens=false", identificador)
+            for linha in transacoes:
+                if str(linha.get("contract_id")) == str(identificador):
+                    log.info("MASANIELLO HISTORICO | status=%s | pnl=%s | fechamento=%s | investimento=%s",
+                             linha.get("position_status"), linha.get("pnl_realized"),
+                             linha.get("close_profit"), linha.get("invest"))
             resultado, lucro = aguardar_resultado(identificador)
             if resultado not in ("win", "loss", "draw"):
                 log.error("MASANIELLO CONCILIACAO PENDENTE | order_id=%s | ordens=false", identificador)

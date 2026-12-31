@@ -378,12 +378,32 @@ class IQOptionClient:
             recebido = threading.Event()
             resposta = {}
 
+            esperado = {
+                "digital-option-instruments.get-underlying-list": "underlying",
+                "digital-option-instruments.get-instruments": "instruments",
+                "trading-settings.get-trading-group-params": "spot_profits",
+            }[nome]
+            eventos = set()
+
             def receber(*args):
                 try:
                     evento = json.loads(args[-1])
-                    if isinstance(evento, dict) and str(evento.get("request_id")) == pedido:
-                        resposta["msg"] = evento.get("msg")
-                        recebido.set()
+                    if isinstance(evento, dict):
+                        nome_evento = evento.get("name")
+                        relacionado = (str(evento.get("request_id")) == pedido
+                                       or nome_evento == nome)
+                        if relacionado:
+                            if isinstance(nome_evento, str) and len(nome_evento) < 100 and all(
+                                c.isalnum() or c in ".-_" for c in nome_evento
+                            ):
+                                eventos.add(nome_evento)
+                            msg = evento.get("msg")
+                            if isinstance(msg, dict):
+                                payload = msg.get("result")
+                                dados = payload if isinstance(payload, dict) else msg
+                                if esperado in dados or msg.get("success") is False:
+                                    resposta["msg"] = dados
+                                    recebido.set()
                 except (TypeError, ValueError, IndexError):
                     pass
                 return anterior(args[-1])
@@ -394,7 +414,7 @@ class IQOptionClient:
                     "name": nome, "version": versao, "body": corpo
                 }, request_id=pedido)
                 if not recebido.wait(6.0):
-                    log.warning("CONSULTA DIGITAL SEM RESPOSTA | consulta=%s", nome)
+                    log.warning("CONSULTA DIGITAL SEM DADOS | consulta=%s | eventos=%s", nome, sorted(eventos))
                     return None
                 msg = resposta.get("msg")
                 if not isinstance(msg, dict) or msg.get("success") is False:

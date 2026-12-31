@@ -3437,70 +3437,22 @@ def aguardar_portfolio_demo_sem_posicoes():
 
 
 
+
 def worker_masaniello_practice():
-    from masaniello_practice import entrada, parar, prob, ALVO, LIMITE
+    from masaniello_v2 import ALVO, LIMITE, MAX_GALE, entrada, parar, prob, proximo_gale
     from decimal import Decimal, ROUND_DOWN
 
-    referencia_texto = os.getenv("MASANIELLO_REFERENCIA_BRL", "").strip()
     try:
-        referencia = float(referencia_texto) if referencia_texto else None
-        if referencia is not None and (not math.isfinite(referencia) or referencia <= 0):
+        referencia = float(os.environ["MASANIELLO_REFERENCIA_BRL"])
+        partida = float(os.environ["MASANIELLO_SALDO_PARTIDA"])
+        if not all(math.isfinite(x) and x > 0 for x in (referencia, partida)):
             raise ValueError("referencia_invalida")
-    except (ValueError, TypeError):
+    except (KeyError, ValueError, TypeError):
         log.error("MASANIELLO PARADO | referencia_invalida")
         return
 
-    # Uma tentativa anterior pode ter sido aceita antes de uma falha local.
-    # Conciliar apenas por leitura, sem reenviar a compra.
-    desde = os.getenv("MASANIELLO_CONCILIAR_DESDE", "").strip()
-    if desde:
-        if EXECUTAR_ORDENS:
-            log.error("MASANIELLO PARADO | conciliacao_exige_ordens_pausadas")
-            return
-        try:
-            instante = float(desde)
-            cliente = api
-            envio = {"cliente": cliente, "submitted_at": instante,
-                     "ativo": os.environ["MASANIELLO_CONCILIAR_ATIVO"],
-                     "direcao": os.environ["MASANIELLO_CONCILIAR_DIRECAO"],
-                     "valor": float(os.environ["MASANIELLO_CONCILIAR_VALOR"])}
-            estado, transacoes = chamada_api_limitada(
-                "masaniello_conciliacao", lambda: cliente.get_statement(int(instante - 10)),
-                PRAZO_CONSULTA_API, cliente)
-            encontrados = _extrato_corresponde_ao_envio(transacoes, envio) if estado == "ok" else None
-            if encontrados is None or len(encontrados) != 1:
-                log.error("MASANIELLO CONCILIACAO PENDENTE | encontrados=%s | ordens=false",
-                          None if encontrados is None else len(encontrados))
-                return
-            identificador = encontrados[0]
-            log.info("MASANIELLO COMPRA LOCALIZADA | order_id=%s | ordens=false", identificador)
-            for linha in transacoes:
-                if str(linha.get("contract_id")) == str(identificador):
-                    log.info("MASANIELLO HISTORICO | status=%s | pnl=%s | fechamento=%s | investimento=%s",
-                             linha.get("position_status"), linha.get("pnl_realized"),
-                             linha.get("close_profit"), linha.get("invest"))
-            resultado, lucro = aguardar_resultado(identificador)
-            if resultado not in ("win", "loss", "draw"):
-                log.error("MASANIELLO CONCILIACAO PENDENTE | order_id=%s | ordens=false", identificador)
-                return
-            log.info("MASANIELLO CONCILIADO | order_id=%s | resultado=%s | lucro_brl=%.2f | ordens=false",
-                     identificador, resultado, converter_conta_para_brl(lucro, cliente))
-        except Exception as erro:
-            log.error("MASANIELLO CONCILIACAO PENDENTE | tipo=%s", type(erro).__name__)
-        return
-
-    try:
-        operacoes = int(os.getenv("MASANIELLO_OPERACOES_INICIAIS", "0"))
-        wins = int(os.getenv("MASANIELLO_WINS_INICIAIS", "0"))
-        capital = float(os.getenv("MASANIELLO_CAPITAL_INICIAL", "50"))
-        saldo_partida = float(os.environ["MASANIELLO_SALDO_PARTIDA"])
-        if not (0 <= wins <= operacoes < LIMITE and wins < ALVO
-                and math.isfinite(capital) and 0 < capital <= 50
-                and math.isfinite(saldo_partida)):
-            raise ValueError("estado_invalido")
-    except (KeyError, ValueError, TypeError):
-        log.error("MASANIELLO PARADO | estado_inicial_invalido")
-        return
+    operacoes = wins = gale = 0
+    capital = 50.0
     conferir_partida = True
     ultimo_minuto = None
     indice = 0
@@ -3520,50 +3472,36 @@ def worker_masaniello_practice():
             if not math.isfinite(saldo) or saldo < 0:
                 time.sleep(10)
                 continue
-            if referencia is None:
-                log.info("MASANIELLO AGUARDANDO REFERENCIA | saldo_practice_brl=%.2f | ordens=false", saldo)
-                time.sleep(60)
-                continue
             if conferir_partida:
-                if abs(saldo - saldo_partida) > 0.01:
+                if abs(saldo - partida) > 0.01:
                     log.error("MASANIELLO PARADO | saldo_partida_divergente | saldo=%.2f | esperado=%.2f",
-                              saldo, saldo_partida)
+                              saldo, partida)
                     return
                 conferir_partida = False
-            if parar(saldo, referencia):
-                log.info("MASANIELLO SESSAO ENCERRADA | saldo=%.2f | referencia=%.2f | resultado=%.2f",
-                         saldo, referencia, saldo - referencia)
-                return
+                log.info("MASANIELLO PARTIDA | saldo=%.2f | banca=50 | meta=5 | max_gale=5 | conta=PRACTICE",
+                         saldo)
             if not EXECUTAR_ORDENS:
                 log.info("MASANIELLO PAUSADO | saldo=%.2f | referencia=%.2f", saldo, referencia)
                 time.sleep(60)
                 continue
+            if parar(saldo, referencia) or gale > MAX_GALE:
+                log.info("MASANIELLO SESSAO ENCERRADA | saldo=%.2f | resultado=%.2f | gale=%s",
+                         saldo, saldo - referencia, gale)
+                return
             disponivel = min(saldo, saldo - (referencia - 50))
             if disponivel < 2:
                 log.info("MASANIELLO PARADO | limite_disponivel=%.2f", disponivel)
                 return
-            if capital is None:
-                capital = min(50.0, disponivel)
-            if operacoes >= LIMITE or wins >= ALVO or prob(operacoes, wins) <= 0:
-                operacoes = wins = 0
-                capital = min(50.0, disponivel)
-                log.info("MASANIELLO NOVO CICLO | capital=%.2f", capital)
-            valor_brl = entrada(min(capital, disponivel), operacoes, wins, disponivel)
-            if valor_brl < 2:
-                log.info("MASANIELLO PARADO | entrada_abaixo_minimo=%.2f", valor_brl)
-                return
-
             minuto = int(time.time()) // 60
             if minuto == ultimo_minuto:
                 time.sleep(2)
                 continue
             ativos = listar_ativos_otc()
-            if not ativos:
-                time.sleep(15)
-                continue
             escolhido = None
-            for deslocamento in range(len(ativos)):
-                ativo = ativos[(indice + deslocamento) % len(ativos)]
+            cotacoes = 0
+            for _ in range(len(ativos)):
+                ativo = ativos[indice % len(ativos)]
+                indice = (indice + 1) % len(ativos)
                 if not ativo_digital_disponivel(ativo):
                     continue
                 candles = obter_candles(ativo, 60, 100)
@@ -3571,14 +3509,18 @@ def worker_masaniello_practice():
                 if not sinal or sinal.get("direcao") not in ("call", "put"):
                     continue
                 direcao = sinal["direcao"]
-                escolhido = (ativo, direcao)
-                indice = (indice + deslocamento + 1) % len(ativos)
-                break
+                payout = obter_payout_digital(ativo, 1, direcao)
+                cotacoes += 1
+                if payout is not None and 0 < payout <= 1:
+                    escolhido = (ativo, direcao, round(payout, 4))
+                    break
+                if cotacoes >= 3:
+                    break
             if escolhido is None:
-                time.sleep(10)
+                log.info("MASANIELLO AGUARDANDO COTACAO OU SINAL | ordens=false")
+                time.sleep(15)
                 continue
-
-            # Reconfirma saldo e minuto após a leitura dos ativos.
+            ativo, direcao, payout = escolhido
             minuto = int(time.time()) // 60
             if minuto == ultimo_minuto:
                 continue
@@ -3586,28 +3528,34 @@ def worker_masaniello_practice():
                 "masaniello_saldo_pre", lambda: _saldo_practice_sincrono(cliente),
                 PRAZO_CONSULTA_API, cliente)
             if estado != "ok" or isinstance(bruto, bool):
+                time.sleep(5)
                 continue
             saldo = converter_conta_para_brl(float(bruto), cliente)
             if not math.isfinite(saldo) or parar(saldo, referencia):
                 continue
             disponivel = min(saldo, saldo - (referencia - 50))
-            valor_brl = entrada(min(capital, disponivel), operacoes, wins, disponivel)
+            if disponivel < 2:
+                log.info("MASANIELLO PARADO | limite_disponivel=%.2f", disponivel)
+                return
+            if operacoes >= LIMITE or wins >= ALVO or prob(operacoes, wins, payout) <= 0:
+                operacoes = wins = 0
+                capital = min(50.0, disponivel)
+                log.info("MASANIELLO NOVO CICLO | capital=%.2f", capital)
+            valor_brl = entrada(min(capital, disponivel), operacoes, wins, disponivel, payout)
             if valor_brl < 2:
+                log.info("MASANIELLO PARADO | entrada_abaixo_minimo=%.2f", valor_brl)
                 return
             valor = converter_brl_para_conta(valor_brl, cliente)
-            # Nunca arredondar a entrada para cima além do limite em reais.
             if converter_conta_para_brl(valor, cliente) > valor_brl:
                 valor = float((Decimal(str(valor)) - Decimal("0.01")).quantize(
                     Decimal("0.01"), rounding=ROUND_DOWN))
-            if valor < converter_brl_para_conta(ENTRADA_MINIMA, cliente):
-                log.info("MASANIELLO PARADO | entrada_conta_abaixo_minimo")
+            if (valor < converter_brl_para_conta(ENTRADA_MINIMA, cliente)
+                    or converter_conta_para_brl(valor, cliente) > disponivel):
+                log.info("MASANIELLO PARADO | limite_ou_minimo")
                 return
-            if converter_conta_para_brl(valor, cliente) > disponivel:
-                return
-            ativo, direcao = escolhido
             ultimo_minuto = minuto
-            log.info("MASANIELLO ENTRADA | ciclo=%s/%s | wins=%s/%s | ativo=%s | valor_brl=%.2f | payout_modelo=0.83 | saldo=%.2f",
-                     operacoes, LIMITE, wins, ALVO, ativo, converter_conta_para_brl(valor, cliente), saldo)
+            log.info("MASANIELLO ENTRADA | gale=%s | ciclo=%s/%s | wins=%s/%s | ativo=%s | valor=%.2f | payout=%.4f | saldo=%.2f",
+                     gale, operacoes, LIMITE, wins, ALVO, ativo, valor_brl, payout, saldo)
             ok, identificador = executar_ordem("MASANIELLO", ativo, valor, direcao, 1)
             if ok is None:
                 log.error("MASANIELLO PARADO | envio_indeterminado | conciliacao_manual=true")
@@ -3615,19 +3563,19 @@ def worker_masaniello_practice():
             if not ok:
                 time.sleep(2)
                 continue
-            telegram(f"🧪 PRACTICE Masaniello | {ativo} {direcao} | R$ {converter_conta_para_brl(valor, cliente):.2f}")
+            telegram(f"🧪 PRACTICE Masaniello | gale {gale} | {ativo} {direcao} | R$ {valor_brl:.2f}")
             resultado, lucro = aguardar_resultado(identificador)
             if resultado not in ("win", "loss", "draw"):
                 log.error("MASANIELLO PARADO | liquidacao_indeterminada | order_id=%s", identificador)
                 return
-            telegram(f"🧪 PRACTICE Masaniello | {resultado.upper()} | resultado R$ {converter_conta_para_brl(lucro, cliente):.2f}")
             operacoes += 1
             wins += int(resultado == "win")
+            gale = proximo_gale(gale, resultado)
             capital = max(0.0, capital + converter_conta_para_brl(lucro, cliente))
-            log.info("MASANIELLO RESULTADO | resultado=%s | operacoes=%s | wins=%s | capital=%.2f",
-                     resultado, operacoes, wins, capital)
+            log.info("MASANIELLO RESULTADO | resultado=%s | operacoes=%s | wins=%s | proximo_gale=%s | capital=%.2f",
+                     resultado, operacoes, wins, gale, capital)
+            telegram(f"🧪 PRACTICE Masaniello | {resultado.upper()} | R$ {converter_conta_para_brl(lucro, cliente):.2f} | próximo gale {gale}")
         except Exception as erro:
-            # Após um erro inesperado, pode haver uma ordem em aberto.
             log.error("MASANIELLO PARADO | tipo=%s | verificar_carteira=true", type(erro).__name__)
             return
 

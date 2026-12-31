@@ -432,7 +432,7 @@ class IQOptionClient:
 
         @contextmanager
         def observar():
-            if symbol != "EURUSD":
+            if symbol not in ("EURUSD", "USDHKD-OTC"):
                 yield
                 return
             eventos = set()

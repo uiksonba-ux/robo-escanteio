@@ -3489,8 +3489,19 @@ def worker_masaniello_practice():
             log.error("MASANIELLO CONCILIACAO PENDENTE | tipo=%s", type(erro).__name__)
         return
 
-    operacoes = wins = 0
-    capital = None
+    try:
+        operacoes = int(os.getenv("MASANIELLO_OPERACOES_INICIAIS", "0"))
+        wins = int(os.getenv("MASANIELLO_WINS_INICIAIS", "0"))
+        capital = float(os.getenv("MASANIELLO_CAPITAL_INICIAL", "50"))
+        saldo_partida = float(os.environ["MASANIELLO_SALDO_PARTIDA"])
+        if not (0 <= wins <= operacoes < LIMITE and wins < ALVO
+                and math.isfinite(capital) and 0 < capital <= 50
+                and math.isfinite(saldo_partida)):
+            raise ValueError("estado_invalido")
+    except (KeyError, ValueError, TypeError):
+        log.error("MASANIELLO PARADO | estado_inicial_invalido")
+        return
+    conferir_partida = True
     ultimo_minuto = None
     indice = 0
     while True:
@@ -3513,6 +3524,12 @@ def worker_masaniello_practice():
                 log.info("MASANIELLO AGUARDANDO REFERENCIA | saldo_practice_brl=%.2f | ordens=false", saldo)
                 time.sleep(60)
                 continue
+            if conferir_partida:
+                if abs(saldo - saldo_partida) > 0.01:
+                    log.error("MASANIELLO PARADO | saldo_partida_divergente | saldo=%.2f | esperado=%.2f",
+                              saldo, saldo_partida)
+                    return
+                conferir_partida = False
             if parar(saldo, referencia):
                 log.info("MASANIELLO SESSAO ENCERRADA | saldo=%.2f | referencia=%.2f | resultado=%.2f",
                          saldo, referencia, saldo - referencia)

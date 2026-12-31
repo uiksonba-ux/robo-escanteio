@@ -65,6 +65,7 @@ class IQOptionClient:
         self._trade_lock = threading.Lock()
         self._statement_lock = threading.Lock()
         self._symbols_cache = {}
+        self._digital_m1_cache = {}
         self._symbols_cache_at = 0.0
         self._payout_subscriptions = {}
         self.usd_to_brl = None
@@ -423,6 +424,52 @@ class IQOptionClient:
                 raise IQOptionError("Disconnected")
             rows = self.api.get_candles(symbol, int(granularity), int(count), int(end))
         return rows if isinstance(rows, list) else []
+
+    def confirmar_digital_m1(self, symbol):
+        """Consulta strikes Digital M1 sem enviar ordens."""
+        symbol = str(symbol or "").strip().upper()
+        if not self.is_symbol_tradeable(symbol):
+            return False
+        with self._lock:
+            if not self.check_connect():
+                return False
+            cache = self._digital_m1_cache.get(symbol)
+            if cache and time.monotonic() < cache[0]:
+                return cache[1]
+            api = self.api.api
+            try:
+                api.strike_list = None
+                api.get_strike_list(symbol, 1)
+                limite = time.monotonic() + 6.0
+                resposta = None
+                while time.monotonic() < limite:
+                    resposta = api.strike_list
+                    if isinstance(resposta, dict):
+                        break
+                    time.sleep(0.1)
+                msg = resposta.get("msg") if isinstance(resposta, dict) else None
+                linhas = msg.get("strike") if isinstance(msg, dict) else None
+                identificador = OP_code.ACTIVES.get(symbol)
+                prefixos = ("do" + symbol, "do" + str(identificador) + "A")
+                confirmado = False
+                if isinstance(linhas, list):
+                    for linha in linhas:
+                        if not isinstance(linha, dict):
+                            continue
+                        ids = [str((linha.get(lado) or {}).get("id") or "")
+                               for lado in ("call", "put") if isinstance(linha.get(lado), dict)]
+                        if len(ids) == 2 and all(i.startswith(prefixos) and "T1M" in i for i in ids):
+                            confirmado = True
+                            break
+                if not confirmado:
+                    log.warning("DIGITAL M1 SEM STRIKE CONFIRMADO | ativo=%s | resposta=%s | campos=%s",
+                                symbol, type(resposta).__name__,
+                                ",".join(sorted(msg)) if isinstance(msg, dict) else "-")
+                self._digital_m1_cache[symbol] = (time.monotonic() + (20 if confirmado else 5), confirmado)
+                return confirmado
+            except Exception as exc:
+                log.warning("DIGITAL M1 CONSULTA FALHOU | ativo=%s | tipo=%s", symbol, type(exc).__name__)
+                return False
 
     def get_digital_payout(self, symbol, duration, direction=None, amount=None):
         # Mantém compatibilidade com a interface do motor herdado; o payout

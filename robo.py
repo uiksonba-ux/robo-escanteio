@@ -1466,6 +1466,12 @@ def worker():
                 break
         if confirmado:
             break
+        cliente = api
+        if cliente is not None:
+            estado_spot, payout_spot = chamada_api_limitada(
+                "digital_spot_diagnostico", lambda: cliente.consultar_payout_spot("EURUSD"), 8.0, cliente)
+            log.info("DIGITAL SPOT DIAGNOSTICO | estado=%s | payout=%s | confirma_m1=false",
+                     estado_spot, payout_spot if isinstance(payout_spot, (float, int)) else "-")
         log.warning("DIGITAL M1 NAO CONFIRMADO | ordens_bloqueadas=true | nova_consulta=30s")
         time.sleep(30)
     worker_gale_practice()

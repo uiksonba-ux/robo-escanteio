@@ -1710,8 +1710,32 @@ def _ler_resultado_digital(cliente, order_id):
     return resposta if estado == "ok" else (False, None)
 
 
+def _resultado_pelo_historico(cliente, order_id):
+    estado, linhas = chamada_api_limitada(
+        "historico_resultado:" + str(order_id), lambda: cliente.get_statement(int(time.time()) - 1800),
+        PRAZO_CONSULTA_API, cliente)
+    if estado != "ok" or not isinstance(linhas, list):
+        return None
+    for linha in linhas:
+        if str(linha.get("contract_id")) != str(order_id):
+            continue
+        if linha.get("position_status") not in ("closed", "expired"):
+            continue
+        try:
+            bruto = linha.get("pnl_realized")
+            if bruto is None:
+                bruto = float(linha["close_profit"]) - float(linha["invest"])
+            if isinstance(bruto, bool) or not math.isfinite(float(bruto)):
+                continue
+            return float(bruto)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    return None
+
+
 def aguardar_resultado(order_id):
     inicio = time.monotonic()
+    ultima_consulta_historico = float("-inf")
     while time.monotonic() - inicio < PRAZO_RESULTADO_DIGITAL:
         try:
             if not garantir_conexao():
@@ -1722,6 +1746,11 @@ def aguardar_resultado(order_id):
             fechado = isinstance(resposta, (tuple, list)) and len(resposta) >= 2 and resposta[0] is True
             if not fechado and cliente_original is not None and cliente_original is not api:
                 resposta = _ler_resultado_digital(api, order_id)
+            if not fechado and time.monotonic() - ultima_consulta_historico >= 15:
+                ultima_consulta_historico = time.monotonic()
+                historico = _resultado_pelo_historico(api, order_id)
+                if historico is not None:
+                    resposta = (True, historico)
             if isinstance(resposta, (tuple, list)) and len(resposta) >= 2 and resposta[0] is True:
                 if isinstance(resposta[1], bool):
                     raise ValueError("resultado booleano")
@@ -3444,6 +3473,7 @@ def worker_masaniello_practice():
                           None if encontrados is None else len(encontrados))
                 return
             identificador = encontrados[0]
+            log.info("MASANIELLO COMPRA LOCALIZADA | order_id=%s | ordens=false", identificador)
             resultado, lucro = aguardar_resultado(identificador)
             if resultado not in ("win", "loss", "draw"):
                 log.error("MASANIELLO CONCILIACAO PENDENTE | order_id=%s | ordens=false", identificador)

@@ -405,6 +405,14 @@ class IQOptionClient:
                     if active_id <= 0:
                         continue
                     symbols[symbol] = {"market": "digital", "candidate": True}
+        # São candidatos locais. A disponibilidade Digital M1 é confirmada
+        # separadamente pela resposta de strikes antes de qualquer ordem.
+        prioritarios = ("EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "NZDUSD",
+                        "USDCAD", "EURGBP", "EURJPY", "GBPJPY", "AUDCAD",
+                        "EURUSD-OTC", "GBPUSD-OTC", "USDJPY-OTC", "EURGBP-OTC")
+        for symbol in prioritarios:
+            if symbol in OP_code.ACTIVES:
+                symbols.setdefault(symbol, {"market": "digital", "candidate": True})
         if not symbols:
             raise IQOptionError("DigitalCatalogUnavailable")
         self._symbols_cache = symbols
@@ -507,6 +515,9 @@ class IQOptionClient:
                         if respostas:
                             evento = respostas[-1]
                             msg = evento.get("msg")
+                            if isinstance(msg, dict) and msg.get("success") is False:
+                                resposta = evento
+                                break
                             if isinstance(msg, dict) and isinstance(msg.get("strike"), list):
                                 resposta = evento
                                 break

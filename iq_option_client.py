@@ -527,18 +527,27 @@ class IQOptionClient:
                         fim //= 1000
                 except (TypeError, ValueError, OverflowError):
                     continue
-                if periodo != 60 or not agora <= fim <= agora + 60:
+                # O SDK envia a expiração calculada por get_expiration_time.
+                if periodo != 60 or fim != expiracao:
                     continue
+                direcoes = set()
                 for linha in instrumento.get("data") or []:
                     if not isinstance(linha, dict) or linha.get("strike") != "SPT":
                         continue
-                    lados = [linha.get(d) for d in ("call", "put")]
-                    if all(isinstance(lado, dict) and isinstance(lado.get("symbol"), str)
-                           and "SPT" in lado["symbol"] and "T1M" in lado["symbol"]
-                           for lado in lados):
-                        confirmado = True
-                        break
-                if confirmado:
+                    direcao = str(linha.get("direction") or "").lower()
+                    identificador = linha.get("symbol")
+                    if direcao in ("call", "put") and isinstance(identificador, str) and (
+                        "SPT" in identificador and "T1M" in identificador
+                    ):
+                        direcoes.add(direcao)
+                    for lado in ("call", "put"):
+                        item = linha.get(lado)
+                        if isinstance(item, dict) and isinstance(item.get("symbol"), str) and (
+                            "SPT" in item["symbol"] and "T1M" in item["symbol"]
+                        ):
+                            direcoes.add(lado)
+                if direcoes == {"call", "put"}:
+                    confirmado = True
                     break
             cache[symbol] = (time.monotonic() + (5 if confirmado else 15), confirmado)
             self._digital_m1_cache = cache

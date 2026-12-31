@@ -415,7 +415,14 @@ class IQOptionClient:
                 {"filter_suspended": True})
             linhas = dados.get("underlying") if isinstance(dados, dict) else None
             if not isinstance(linhas, list):
-                raise IQOptionError("DigitalCatalogUnavailable")
+                log.warning("CATALOGO FORMATO | tipo=%s | campos=%s",
+                            type(dados).__name__,
+                            sorted(str(k) for k in dados) if isinstance(dados, dict) else [])
+                raise IQOptionError("DigitalCatalogFormat")
+            log.info("CATALOGO ESTRUTURA | linhas=%s | exemplo_campos=%s | agenda_tipo=%s",
+                     len(linhas),
+                     sorted(str(k) for k in linhas[0]) if linhas and isinstance(linhas[0], dict) else [],
+                     type(linhas[0].get("schedule")).__name__ if linhas and isinstance(linhas[0], dict) else "ausente")
             symbols = {}
             agora = time.time()
             for item in linhas:
@@ -444,7 +451,13 @@ class IQOptionClient:
                     OP_code.ACTIVES[symbol] = ativo_id
                     symbols[symbol] = {"market": "digital", "active_id": ativo_id}
             if not symbols:
-                raise IQOptionError("DigitalCatalogUnavailable")
+                amostra = next((x for x in linhas if isinstance(x, dict) and x.get("schedule")), {})
+                agenda = amostra.get("schedule") or []
+                primeira = agenda[0] if isinstance(agenda, list) and agenda else None
+                log.warning("CATALOGO SEM ABERTOS | linhas=%s | agenda_tipo=%s | janela_tipo=%s | janela_campos=%s",
+                            len(linhas), type(agenda).__name__, type(primeira).__name__,
+                            sorted(str(k) for k in primeira) if isinstance(primeira, dict) else [])
+                raise IQOptionError("DigitalCatalogNoOpenSymbols")
             self._symbols_cache = symbols
             self._symbols_cache_at = time.monotonic()
             log.info("CATALOGO DIGITAL ABERTO | ativos=%s", len(symbols))

@@ -425,6 +425,46 @@ class IQOptionClient:
             rows = self.api.get_candles(symbol, int(granularity), int(count), int(end))
         return rows if isinstance(rows, list) else []
 
+    @staticmethod
+    def _diagnostico_strike(symbol):
+        from contextlib import contextmanager
+        import json
+
+        @contextmanager
+        def observar():
+            if symbol != "EURUSD":
+                yield
+                return
+            eventos = set()
+            logger = logging.getLogger("iqoptionapi.ws.client")
+
+            class Metadados(logging.Filter):
+                def filter(self, record):
+                    try:
+                        msg = json.loads(record.getMessage())
+                        if isinstance(msg, dict):
+                            nome = msg.get("name")
+                            if (isinstance(nome, str) and len(nome) <= 60
+                                    and nome.replace("-", "").replace("_", "").isalnum()):
+                                status = msg.get("status")
+                                eventos.add((nome, status if isinstance(status, int) else 0))
+                    except (TypeError, ValueError):
+                        pass
+                    return False
+
+            filtro = Metadados()
+            nivel = logger.level
+            logger.addFilter(filtro)
+            logger.setLevel(logging.DEBUG)
+            try:
+                yield
+            finally:
+                logger.setLevel(nivel)
+                logger.removeFilter(filtro)
+                log.info("DIGITAL M1 EVENTOS | ativo=%s | tipos=%s", symbol, sorted(eventos)[:30])
+
+        return observar()
+
     def confirmar_digital_m1(self, symbol):
         """Consulta strikes Digital M1 sem enviar ordens."""
         symbol = str(symbol or "").strip().upper()
@@ -438,15 +478,16 @@ class IQOptionClient:
                 return cache[1]
             api = self.api.api
             try:
-                api.strike_list = None
-                api.get_strike_list(symbol, 1)
-                limite = time.monotonic() + 6.0
-                resposta = None
-                while time.monotonic() < limite:
-                    resposta = api.strike_list
-                    if isinstance(resposta, dict):
-                        break
-                    time.sleep(0.1)
+                with self._diagnostico_strike(symbol):
+                    api.strike_list = None
+                    api.get_strike_list(symbol, 1)
+                    limite = time.monotonic() + 6.0
+                    resposta = None
+                    while time.monotonic() < limite:
+                        resposta = api.strike_list
+                        if isinstance(resposta, dict):
+                            break
+                        time.sleep(0.1)
                 msg = resposta.get("msg") if isinstance(resposta, dict) else None
                 linhas = msg.get("strike") if isinstance(msg, dict) else None
                 identificador = OP_code.ACTIVES.get(symbol)

@@ -12,6 +12,9 @@ from zoneinfo import ZoneInfo
 from flask import Flask, jsonify, request
 from iq_option_client import IQOptionClient
 
+logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
+logging.getLogger("baskaraido-iq").setLevel(logging.INFO)
+
 PAYOUT_MINIMO = 0.80
 gestao_status = {"nivel": None, "pendente": None, "proxima_entrada": None}
 ultimo_saldo_demo = None

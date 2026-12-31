@@ -66,6 +66,7 @@ class IQOptionClient:
         self._statement_lock = threading.Lock()
         self._symbols_cache = {}
         self._digital_m1_cache = {}
+        self._digital_profit_cache = None
         self._symbols_cache_at = 0.0
         self._payout_subscriptions = {}
         self.usd_to_brl = None
@@ -99,6 +100,8 @@ class IQOptionClient:
                 self._connected = True
                 self._payout_subscriptions.clear()
                 self._symbols_cache = {}
+                self._digital_m1_cache = {}
+                self._digital_profit_cache = None
                 self._symbols_cache_at = 0.0
                 self.usd_to_brl = self._read_usd_to_brl()
                 return True, "PRACTICE"
@@ -354,116 +357,101 @@ class IQOptionClient:
             pass
         raise IQOptionError("UsdBrlRateUnavailable")
 
-    def _consultar_catalogo_digital(self):
-        """Obtém o catálogo Digital e suas sessões pelo canal da corretora."""
-        with self._lock:
-            api = self.api.api
-            api.underlying_list_data = None
-            request_id = "baskaraido_" + str(time.monotonic_ns())
-            with self._diagnostico_strike("CATALOGO", request_id) as respostas:
-                api.send_websocket_request("sendMessage", {
-                    "name": "get-underlying-list", "version": "2.0",
-                    "body": {"type": "digital-option"}
-                }, request_id=request_id)
-                limite = time.monotonic() + 7
-                while time.monotonic() < limite:
-                    dados = api.underlying_list_data
-                    if isinstance(dados, dict) and isinstance(dados.get("underlying"), list):
-                        return dados["underlying"]
-                    for evento in respostas:
-                        msg = evento.get("msg")
-                        if isinstance(msg, dict):
-                            if isinstance(msg.get("underlying"), list):
-                                return msg["underlying"]
-                            resultado = msg.get("result")
-                            if isinstance(resultado, dict) and isinstance(resultado.get("underlying"), list):
-                                return resultado["underlying"]
-                            if msg.get("success") is False:
-                                return None
-                    time.sleep(0.1)
-            return None
+    def _rpc_digital(self, nome, versao, corpo):
+        """Consulta somente dados de mercado, preservando o callback do SDK."""
+        import json
 
-    def get_active_symbols(self, refresh=False):
-        """Return currency-pair candidates from the current IQ Option catalog.
-
-        Binary/turbo names are used only as currency-pair candidates. Digital M1
-        availability is independently confirmed by the live payout probe before trading.
-        Keep the library’s canonical symbol and ID for Digital orders.
-        """
-        now = time.monotonic()
-        # Tradeability checks run on the scanner path. The upstream get_all_init()
-        # can block indefinitely, so never refresh the full catalog synchronously
-        # just because this five-minute cache expired. Refresh explicitly during
-        # startup/reconnect (refresh=True), then use that session snapshot.
-        if not refresh and self._symbols_cache:
-            return dict(self._symbols_cache)
+        permitidos = {
+            "digital-option-instruments.get-underlying-list",
+            "digital-option-instruments.get-instruments",
+            "trading-settings.get-trading-group-params",
+        }
+        if nome not in permitidos:
+            raise ValueError("consulta_invalida")
         with self._lock:
             if not self.check_connect():
-                raise IQOptionError("Disconnected")
-            try:
-                init_info = self.api.get_all_init()
-            except Exception:
-                raise IQOptionError("DigitalCatalogUnavailable") from None
-            result = init_info.get("result") if isinstance(init_info, dict) else None
-            if not isinstance(result, dict):
-                raise IQOptionError("DigitalCatalogUnavailable")
+                return None
+            api = self.api.api
+            ws = api.websocket
+            anterior = ws.on_message
+            pedido = "baskaraido_" + str(time.monotonic_ns())
+            recebido = threading.Event()
+            resposta = {}
 
-            log.info("CATALOGO IQ CAMPOS | mercados=%s", sorted(str(k) for k in result))
-            symbols = {}
+            def receber(*args):
+                try:
+                    evento = json.loads(args[-1])
+                    if isinstance(evento, dict) and str(evento.get("request_id")) == pedido:
+                        resposta["msg"] = evento.get("msg")
+                        recebido.set()
+                except (TypeError, ValueError, IndexError):
+                    pass
+                return anterior(*args)
+
+            ws.on_message = receber
             try:
-                catalogo = self._consultar_catalogo_digital()
-            except Exception as exc:
-                log.warning("CATALOGO DIGITAL CONSULTA FALHOU | tipo=%s", type(exc).__name__)
-                catalogo = None
-            if catalogo:
-                for item in catalogo:
-                    if not isinstance(item, dict):
-                        continue
-                    symbol = str(item.get("underlying") or "").strip().upper()
-                    if not self._is_currency_pair(symbol) or symbol not in OP_code.ACTIVES:
-                        continue
-                    for horario in item.get("schedule") or []:
-                        try:
-                            aberto = float(horario["open"]) < time.time() < float(horario["close"])
-                        except (KeyError, TypeError, ValueError, OverflowError):
-                            continue
-                        if aberto:
-                            symbols[symbol] = {"market": "digital", "candidate": True}
-                            break
-                log.info("CATALOGO DIGITAL CONSULTADO | candidatos_abertos=%s", len(symbols))
-            for market in ("binary", "turbo"):
-                market_data = result.get(market)
-                actives = market_data.get("actives") if isinstance(market_data, dict) else None
-                if not isinstance(actives, dict):
+                api.send_websocket_request("sendMessage", {
+                    "name": nome, "version": versao, "body": corpo
+                }, request_id=pedido)
+                if not recebido.wait(6.0):
+                    log.warning("CONSULTA DIGITAL SEM RESPOSTA | consulta=%s", nome)
+                    return None
+                msg = resposta.get("msg")
+                if not isinstance(msg, dict) or msg.get("success") is False:
+                    log.warning("CONSULTA DIGITAL RECUSADA | consulta=%s", nome)
+                    return None
+                resultado = msg.get("result")
+                return resultado if isinstance(resultado, dict) else msg
+            finally:
+                ws.on_message = anterior
+
+    def get_active_symbols(self, refresh=False):
+        """Catálogo Digital real e sessões abertas, com os IDs da corretora."""
+        with self._lock:
+            if not refresh and self._symbols_cache and time.monotonic() - self._symbols_cache_at < 30:
+                return dict(self._symbols_cache)
+            dados = self._rpc_digital(
+                "digital-option-instruments.get-underlying-list", "3.0",
+                {"filter_suspended": True})
+            linhas = dados.get("underlying") if isinstance(dados, dict) else None
+            if not isinstance(linhas, list):
+                raise IQOptionError("DigitalCatalogUnavailable")
+            symbols = {}
+            agora = time.time()
+            for item in linhas:
+                if not isinstance(item, dict):
                     continue
-                for raw_id, active in actives.items():
-                    if not isinstance(active, dict):
-                        continue
-                    if active.get("enabled") is False or active.get("is_suspended") is True:
-                        continue
-                    raw_name = active.get("name")
-                    if not isinstance(raw_name, str):
-                        continue
-                    symbol = raw_name.split(".", 1)[-1].strip().upper()
-                    if symbol.endswith("-OP"):
-                        symbol = symbol[:-3]
-                    if not self._is_currency_pair(symbol) or symbol not in OP_code.ACTIVES:
-                        continue
+                symbol = str(item.get("underlying") or "").strip().upper()
+                if not self._is_currency_pair(symbol) or symbol.endswith("-OP"):
+                    continue
+                try:
+                    ativo_id = int(item["active_id"])
+                except (KeyError, TypeError, ValueError, OverflowError):
+                    continue
+                if ativo_id <= 0:
+                    continue
+                aberto = False
+                for janela in item.get("schedule") or []:
                     try:
-                        active_id = int(raw_id)
-                    except (TypeError, ValueError, OverflowError):
+                        inicio, fim = ((janela["open"], janela["close"]) if isinstance(janela, dict)
+                                       else (janela[0], janela[1]))
+                        if float(inicio) <= agora < float(fim):
+                            aberto = True
+                            break
+                    except (KeyError, IndexError, TypeError, ValueError, OverflowError):
                         continue
-                    if active_id <= 0:
-                        continue
-                    symbols[symbol] = {"market": "digital", "candidate": True}
-        if not symbols:
-            raise IQOptionError("DigitalCatalogUnavailable")
-        self._symbols_cache = symbols
-        self._symbols_cache_at = now
-        return dict(symbols)
+                if aberto:
+                    OP_code.ACTIVES[symbol] = ativo_id
+                    symbols[symbol] = {"market": "digital", "active_id": ativo_id}
+            if not symbols:
+                raise IQOptionError("DigitalCatalogUnavailable")
+            self._symbols_cache = symbols
+            self._symbols_cache_at = time.monotonic()
+            log.info("CATALOGO DIGITAL ABERTO | ativos=%s", len(symbols))
+            return dict(symbols)
 
     def is_symbol_tradeable(self, symbol):
-        return str(symbol or "").upper() in self.get_active_symbols()
+        return str(symbol or "").strip().upper() in self.get_active_symbols()
 
     def get_candles(self, symbol, granularity, count, end):
         if granularity not in (60, 300, 900) or not 1 <= int(count) <= 500:
@@ -476,178 +464,86 @@ class IQOptionClient:
             rows = self.api.get_candles(symbol, int(granularity), int(count), int(end))
         return rows if isinstance(rows, list) else []
 
-    @staticmethod
-    def _diagnostico_strike(symbol, request_id):
-        from contextlib import contextmanager
-        import json
-
-        @contextmanager
-        def observar():
-            respostas = []
-            logger = logging.getLogger("iqoptionapi.ws.client")
-
-            class RespostaCorrelacionada(logging.Filter):
-                def filter(self, record):
-                    try:
-                        evento = json.loads(record.getMessage())
-                        if isinstance(evento, dict) and str(evento.get("request_id")) == str(request_id):
-                            respostas.append(evento)
-                    except (TypeError, ValueError):
-                        pass
-                    return False
-
-            filtro = RespostaCorrelacionada()
-            nivel = logger.level
-            logger.addFilter(filtro)
-            logger.setLevel(logging.DEBUG)
-            try:
-                yield respostas
-            finally:
-                logger.setLevel(nivel)
-                logger.removeFilter(filtro)
-                if respostas:
-                    evento = respostas[-1]
-                    msg = evento.get("msg")
-                    campos = sorted(k for k in msg if isinstance(k, str)) if isinstance(msg, dict) else []
-                    status = msg.get("status") if isinstance(msg, dict) else None
-                    codigo = msg.get("code") if isinstance(msg, dict) else None
-                    codigo = codigo if isinstance(codigo, int) else "-"
-                    razao = msg.get("reason") if isinstance(msg, dict) else None
-                    palavras = str(razao or "").split()
-                    razao_segura = " ".join(p for p in palavras[:12]
-                        if len(p) <= 24 and p.replace("_", "").replace("-", "").isalnum())
-                    sucesso = msg.get("success") if isinstance(msg, dict) else None
-                    log.info("DIGITAL M1 RESPOSTA | ativo=%s | sucesso=%s | motivo=%s | campos=%s | status=%s | codigo=%s",
-                             symbol, sucesso if isinstance(sucesso, bool) else "-", razao_segura or "-",
-                             campos[:20], status if isinstance(status, int) else "-", codigo)
-                else:
-                    log.info("DIGITAL M1 SEM RESPOSTA CORRELACIONADA | ativo=%s", symbol)
-
-        return observar()
-
     def confirmar_digital_m1(self, symbol):
-        """Consulta strikes Digital M1 sem enviar ordens."""
+        """Confirma o instrumento Spot da duração M1 na resposta da corretora."""
+        from iqoptionapi.expiration import get_expiration_time
+
         symbol = str(symbol or "").strip().upper()
-        if not self.is_symbol_tradeable(symbol):
+        info = self.get_active_symbols().get(symbol)
+        if not info:
             return False
         with self._lock:
-            if not self.check_connect():
-                return False
-            cache = self._digital_m1_cache.get(symbol)
-            if cache and time.monotonic() < cache[0]:
-                return cache[1]
-            api = self.api.api
-            try:
-                request_id = (time.time_ns() // 1_000_000) % 1_000_000_000
-                with self._diagnostico_strike(symbol, request_id) as respostas:
-                    api.strike_list = None
-                    canal = api.get_strike_list
-                    expiracao = int(canal.get_digital_expiration_time(1)) * 1000
-                    if symbol in ("EURUSD", "USDHKD-OTC"):
-                        log.info("DIGITAL M1 EXPIRACAO | ativo=%s | segundos_ate_expiracao=%.1f",
-                                 symbol, expiracao / 1000 - time.time())
-                    api.send_websocket_request("sendMessage", {
-                        "name": "get-strike-list",
-                        "body": {"type": "digital-option", "underlying": symbol,
-                                 "expiration": expiracao, "period": 60},
-                        "version": "4.0"
-                    }, request_id=request_id)
-                    limite = time.monotonic() + 6.0
-                    resposta = None
-                    while time.monotonic() < limite:
-                        resposta = api.strike_list
-                        if isinstance(resposta, dict):
-                            break
-                        if respostas:
-                            evento = respostas[-1]
-                            msg = evento.get("msg")
-                            if isinstance(msg, dict) and msg.get("success") is False:
-                                resposta = evento
-                                break
-                            if isinstance(msg, dict) and isinstance(msg.get("strike"), list):
-                                resposta = evento
-                                break
-                        time.sleep(0.1)
-                msg = resposta.get("msg") if isinstance(resposta, dict) else None
-                linhas = msg.get("strike") if isinstance(msg, dict) else None
-                identificador = OP_code.ACTIVES.get(symbol)
-                prefixos = ("do" + symbol, "do" + str(identificador) + "A")
-                confirmado = False
-                if isinstance(linhas, list):
-                    for linha in linhas:
-                        if not isinstance(linha, dict):
-                            continue
-                        ids = [str((linha.get(lado) or {}).get("id") or "")
-                               for lado in ("call", "put") if isinstance(linha.get(lado), dict)]
-                        if len(ids) == 2 and all(i.startswith(prefixos) and "T1M" in i for i in ids):
-                            confirmado = True
-                            break
-                if not confirmado:
-                    log.warning("DIGITAL M1 SEM STRIKE CONFIRMADO | ativo=%s | resposta=%s | campos=%s",
-                                symbol, type(resposta).__name__,
-                                ",".join(sorted(msg)) if isinstance(msg, dict) else "-")
-                self._digital_m1_cache[symbol] = (time.monotonic() + (20 if confirmado else 60), confirmado)
-                return confirmado
-            except Exception as exc:
-                log.warning("DIGITAL M1 CONSULTA FALHOU | ativo=%s | tipo=%s", symbol, type(exc).__name__)
-                return False
+            cache = getattr(self, "_digital_m1_cache", {})
+            registro = cache.get(symbol)
+            if registro and time.monotonic() < registro[0]:
+                return registro[1]
+            dados = self._rpc_digital("digital-option-instruments.get-instruments", "3.0", {
+                "instrument_type": "digital-option", "asset_id": info["active_id"]
+            })
+            instrumentos = dados.get("instruments") if isinstance(dados, dict) else None
+            agora = int(self.api.api.timesync.server_timestamp)
+            expiracao, _ = get_expiration_time(agora, 1)
+            confirmado = False
+            for instrumento in instrumentos if isinstance(instrumentos, list) else []:
+                if not isinstance(instrumento, dict):
+                    continue
+                try:
+                    periodo = int(instrumento.get("period", 0))
+                    fim = int(instrumento.get("expiration", 0))
+                    if fim > 100_000_000_000:
+                        fim //= 1000
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if periodo != 60 or fim != expiracao:
+                    continue
+                for linha in instrumento.get("data") or []:
+                    if not isinstance(linha, dict) or linha.get("strike") != "SPT":
+                        continue
+                    lados = [linha.get(d) for d in ("call", "put")]
+                    if all(isinstance(lado, dict) and isinstance(lado.get("symbol"), str)
+                           and "SPT" in lado["symbol"] and "T1M" in lado["symbol"]
+                           for lado in lados):
+                        confirmado = True
+                        break
+                if confirmado:
+                    break
+            cache[symbol] = (time.monotonic() + (5 if confirmado else 15), confirmado)
+            self._digital_m1_cache = cache
+            if not confirmado:
+                log.warning("DIGITAL M1 SEM INSTRUMENTO | ativo=%s", symbol)
+            return confirmado
 
     def get_digital_payout(self, symbol, duration, direction=None, amount=None):
-        # Mantém compatibilidade com a interface do motor herdado; o payout
-        # digital da IQ Option é independente de direção e valor da entrada.
         del direction, amount
-        duration = int(duration)
-        symbol = str(symbol or "").upper()
-        if duration not in (1, 5, 15) or not self.is_symbol_tradeable(symbol):
+        if int(duration) != 1:
             return None
-        key = (symbol, duration)
-        now = time.monotonic()
+        symbol = str(symbol or "").strip().upper()
+        info = self.get_active_symbols().get(symbol)
+        if not info:
+            return None
         with self._lock:
-            if not self.check_connect():
-                log.warning("PAYOUT DIGITAL SEM COTACAO | ativo=%s | M%s | motivo=desconectado",
-                            symbol, duration)
-                return None
-            last_subscribed = self._payout_subscriptions.get(key)
-            if (last_subscribed is None or
-                    now - last_subscribed >= PAYOUT_SUBSCRIPTION_REFRESH_SECONDS):
-                try:
-                    self.api.subscribe_strike_list(symbol, duration)
-                    self._payout_subscriptions[key] = now
-                except Exception as exc:
-                    log.warning("PAYOUT DIGITAL SEM COTACAO | ativo=%s | M%s | motivo=assinatura_falhou | erro=%s",
-                                symbol, duration, type(exc).__name__)
-                    return None
-
-        # Never hold the session lock while waiting for the asynchronous quote.
-        # This lets health checks and other scanners share the same connection.
-        deadline = time.monotonic() + PAYOUT_QUOTE_WAIT_SECONDS
-        ultimo_erro = None
-        while time.monotonic() < deadline:
-            with self._lock:
-                if not self.check_connect():
-                    log.warning("PAYOUT DIGITAL SEM COTACAO | ativo=%s | M%s | motivo=desconectado",
-                                symbol, duration)
-                    return None
-                try:
-                    raw = self.api.get_digital_current_profit(symbol, duration)
-                except Exception as exc:
-                    raw = None
-                    ultimo_erro = type(exc).__name__
-            try:
-                value = float(raw)
-            except (TypeError, ValueError, OverflowError):
-                value = 0.0
-            if math.isfinite(value) and value > 0:
-                return value / 100.0 if value > 1 else value
-            time.sleep(0.1)
-        log.warning("PAYOUT DIGITAL SEM COTACAO | ativo=%s | M%s | motivo=tempo_esgotado | erro=%s",
-                    symbol, duration, ultimo_erro or "sem_atualizacao")
-        return None
+            cache = getattr(self, "_digital_profit_cache", None)
+            if not cache or time.monotonic() >= cache[0]:
+                dados = self._rpc_digital("trading-settings.get-trading-group-params", "2.0",
+                                          {"instrument_type": "digital-option"})
+                linhas = dados.get("spot_profits") if isinstance(dados, dict) else None
+                valores = {}
+                for linha in linhas if isinstance(linhas, list) else []:
+                    if not isinstance(linha, dict):
+                        continue
+                    try:
+                        ativo_id, lucro = int(linha["active_id"]), float(linha["profit"])
+                    except (KeyError, TypeError, ValueError, OverflowError):
+                        continue
+                    if math.isfinite(lucro) and 0 < lucro <= 100:
+                        valores[ativo_id] = lucro / 100 if lucro > 1 else lucro
+                cache = (time.monotonic() + 30, valores)
+                self._digital_profit_cache = cache
+            return cache[1].get(info["active_id"])
 
     def is_contract_available(self, symbol, contract_type, duration):
         return (str(contract_type).upper() in ("CALL", "PUT")
-                and int(duration) in (1, 5, 15)
-                and self.is_symbol_tradeable(symbol))
+                and int(duration) == 1 and self.confirmar_digital_m1(symbol))
 
     def buy_digital_spot_v2(self, symbol, amount, direction, duration):
         if str(direction).lower() not in ("call", "put"):

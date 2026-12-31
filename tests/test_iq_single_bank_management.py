@@ -12,6 +12,7 @@ class IQPracticeTenBankManagementTests(unittest.TestCase):
         self.saved_pre_stop = robo.pre_stop_loss_pendente
         self.saved_session_result = robo.lucro_liquido_pareado_centavos
         self.saved_recovery_mode = robo.modo_recuperacao_compartilhada
+        self.saved_recoveries = set(robo.recuperacoes_em_curso)
 
         with robo.estado_lock:
             robo.pre_stop_loss_pendente = None
@@ -29,9 +30,6 @@ class IQPracticeTenBankManagementTests(unittest.TestCase):
                     "recuperacao_pendente": 0.0,
                     "em_recuperacao": False,
                 })
-            robo.operacoes_ativas.clear()
-            robo.reservas_pendentes.clear()
-            robo.ordens_pendentes.clear()
 
     def tearDown(self):
         with robo.estado_lock:
@@ -41,6 +39,8 @@ class IQPracticeTenBankManagementTests(unittest.TestCase):
             robo.pre_stop_loss_pendente = self.saved_pre_stop
             robo.lucro_liquido_pareado_centavos = self.saved_session_result
             robo.modo_recuperacao_compartilhada = self.saved_recovery_mode
+            robo.recuperacoes_em_curso.clear()
+            robo.recuperacoes_em_curso.update(self.saved_recoveries)
 
     def test_ten_bank_practice_configuration(self):
         expected = [f"BANCA {index}" for index in range(1, 11)]

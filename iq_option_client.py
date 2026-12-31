@@ -426,42 +426,45 @@ class IQOptionClient:
         return rows if isinstance(rows, list) else []
 
     @staticmethod
-    def _diagnostico_strike(symbol):
+    def _diagnostico_strike(symbol, request_id):
         from contextlib import contextmanager
         import json
 
         @contextmanager
         def observar():
-            if symbol not in ("EURUSD", "USDHKD-OTC"):
-                yield
-                return
-            eventos = set()
+            respostas = []
             logger = logging.getLogger("iqoptionapi.ws.client")
 
-            class Metadados(logging.Filter):
+            class RespostaCorrelacionada(logging.Filter):
                 def filter(self, record):
                     try:
-                        msg = json.loads(record.getMessage())
-                        if isinstance(msg, dict):
-                            nome = msg.get("name")
-                            if (isinstance(nome, str) and len(nome) <= 60
-                                    and nome.replace("-", "").replace("_", "").isalnum()):
-                                status = msg.get("status")
-                                eventos.add((nome, status if isinstance(status, int) else 0))
+                        evento = json.loads(record.getMessage())
+                        if isinstance(evento, dict) and str(evento.get("request_id")) == request_id:
+                            respostas.append(evento)
                     except (TypeError, ValueError):
                         pass
                     return False
 
-            filtro = Metadados()
+            filtro = RespostaCorrelacionada()
             nivel = logger.level
             logger.addFilter(filtro)
             logger.setLevel(logging.DEBUG)
             try:
-                yield
+                yield respostas
             finally:
                 logger.setLevel(nivel)
                 logger.removeFilter(filtro)
-                log.info("DIGITAL M1 EVENTOS | ativo=%s | tipos=%s", symbol, sorted(eventos)[:30])
+                if respostas:
+                    evento = respostas[-1]
+                    msg = evento.get("msg")
+                    campos = sorted(k for k in msg if isinstance(k, str)) if isinstance(msg, dict) else []
+                    status = msg.get("status") if isinstance(msg, dict) else None
+                    codigo = msg.get("code") if isinstance(msg, dict) else None
+                    codigo = codigo if isinstance(codigo, int) else "-"
+                    log.info("DIGITAL M1 RESPOSTA | ativo=%s | campos=%s | status=%s | codigo=%s",
+                             symbol, campos[:20], status if isinstance(status, int) else "-", codigo)
+                else:
+                    log.info("DIGITAL M1 SEM RESPOSTA CORRELACIONADA | ativo=%s", symbol)
 
         return observar()
 
@@ -478,15 +481,29 @@ class IQOptionClient:
                 return cache[1]
             api = self.api.api
             try:
-                with self._diagnostico_strike(symbol):
+                request_id = "baskaraido_m1_" + str(time.monotonic_ns())
+                with self._diagnostico_strike(symbol, request_id) as respostas:
                     api.strike_list = None
-                    api.get_strike_list(symbol, 1)
+                    canal = api.get_strike_list
+                    expiracao = int(canal.get_digital_expiration_time(1)) * 1000
+                    api.send_websocket_request("sendMessage", {
+                        "name": "get-strike-list",
+                        "body": {"type": "digital-option", "underlying": symbol,
+                                 "expiration": expiracao, "period": 60},
+                        "version": "4.0"
+                    }, request_id=request_id)
                     limite = time.monotonic() + 6.0
                     resposta = None
                     while time.monotonic() < limite:
                         resposta = api.strike_list
                         if isinstance(resposta, dict):
                             break
+                        if respostas:
+                            evento = respostas[-1]
+                            msg = evento.get("msg")
+                            if isinstance(msg, dict) and isinstance(msg.get("strike"), list):
+                                resposta = evento
+                                break
                         time.sleep(0.1)
                 msg = resposta.get("msg") if isinstance(resposta, dict) else None
                 linhas = msg.get("strike") if isinstance(msg, dict) else None

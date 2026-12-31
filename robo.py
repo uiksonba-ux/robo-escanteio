@@ -1558,7 +1558,7 @@ def _preparar_envio_v2(cliente, ativo, valor, direcao, expiracao, profit_target=
         "funcao": lambda: metodo(ativo, valor, direcao, expiracao),
     }, None
 
-def executar_ordem(banca, ativo, valor, direcao, expiracao, profit_target=None):
+def executar_ordem(banca, ativo, valor, direcao, expiracao, profit_target=None, referencia_gale=False):
     def recusar(motivo):
         log.warning("ORDEM NAO ENVIADA | banca=%s | ativo=%s | motivo=%s", banca, ativo, motivo)
         return False, motivo
@@ -1612,24 +1612,28 @@ def executar_ordem(banca, ativo, valor, direcao, expiracao, profit_target=None):
         return recusar("instrumento_digital_fechado")
     if disponibilidade is not True:
         return recusar("disponibilidade_digital_nao_confirmada")
-    try:
-        payout = obter_payout_digital(ativo, expiracao, direcao, valor)
-    except Exception as erro:
-        log.warning("PAYOUT DIGITAL INDISPONIVEL | tipo=%s", type(erro).__name__)
+    if referencia_gale:
         payout = None
-    payout_confirmado = (
-        payout is not None and math.isfinite(float(payout)) and float(payout) > 0
-    )
-    if payout_confirmado:
-        payout = float(payout)
-        payout_log = "%.2f" % payout
+        payout_log = "REFERENCIA_ANTERIOR"
     else:
-        payout = None
-        payout_log = "NAO_CONFIRMADO"
-        log.warning(
-            "PAYOUT AUSENTE IGNORADO | somente PRACTICE | banca=%s | ativo=%s | stake=%.2f",
-            banca, ativo, valor
+        try:
+            payout = obter_payout_digital(ativo, expiracao, direcao, valor)
+        except Exception as erro:
+            log.warning("PAYOUT DIGITAL INDISPONIVEL | tipo=%s", type(erro).__name__)
+            payout = None
+        payout_confirmado = (
+            payout is not None and math.isfinite(float(payout)) and float(payout) > 0
         )
+        if payout_confirmado:
+            payout = float(payout)
+            payout_log = "%.2f" % payout
+        else:
+            payout = None
+            payout_log = "NAO_CONFIRMADO"
+            log.warning(
+                "PAYOUT AUSENTE IGNORADO | somente PRACTICE | banca=%s | ativo=%s | stake=%.2f",
+                banca, ativo, valor
+            )
     try:
         envio, motivo = _preparar_envio_v2(cliente, ativo, valor, direcao, expiracao, profit_target)
     except Exception as erro:
@@ -3458,8 +3462,17 @@ def worker_gale_practice():
         log.error("GALE PARADO | referencia_invalida")
         return
 
-    nivel = 2
-    aposta = BASE
+    try:
+        nivel = int(os.getenv("GALE_REINICIO_NIVEL", "2"))
+        aposta = Decimal(os.getenv("GALE_REINICIO_APOSTA", "2.00"))
+        ativo_anterior = os.getenv("GALE_REINICIO_ATIVO", "").strip().upper()
+        direcao_anterior = os.getenv("GALE_REINICIO_DIRECAO", "").strip().lower()
+        reentrada = (ativo_anterior, direcao_anterior, 0.83, "referencia_anterior") if ativo_anterior else None
+        if nivel < 0 or not aposta.is_finite() or aposta < BASE or (reentrada and direcao_anterior not in ("call", "put")):
+            raise ValueError("estado_invalido")
+    except (ValueError, TypeError, ArithmeticError):
+        log.error("GALE PARADO | estado_reinicio_invalido")
+        return
     conferir_partida = True
     ultimo_minuto = None
     indice = 0
@@ -3493,11 +3506,15 @@ def worker_gale_practice():
                 log.info("GALE STOP LOSS | saldo=%.2f | piso=%s | limite=%s", saldo, piso, stop_loss)
                 return
             minuto = int(time.time()) // 60
-            if minuto == ultimo_minuto:
+            if reentrada is None and minuto == ultimo_minuto:
                 time.sleep(2)
                 continue
-            ativos = listar_ativos_otc()
-            escolhido = None
+            escolhido = reentrada
+            if escolhido is not None and not ativo_digital_disponivel(escolhido[0]):
+                log.info("GALE AGUARDANDO MESMO ATIVO | ativo=%s", escolhido[0])
+                time.sleep(2)
+                continue
+            ativos = listar_ativos_otc() if escolhido is None else []
             for _ in range(len(ativos)):
                 ativo = ativos[indice % len(ativos)]
                 indice = (indice + 1) % len(ativos)
@@ -3523,7 +3540,7 @@ def worker_gale_practice():
 
             ativo, direcao, payout, origem = escolhido
             minuto = int(time.time()) // 60
-            if minuto == ultimo_minuto:
+            if reentrada is None and minuto == ultimo_minuto:
                 continue
             valor_brl = aposta
             estado, bruto = chamada_api_limitada(
@@ -3548,7 +3565,7 @@ def worker_gale_practice():
             ultimo_minuto = minuto
             log.info("GALE X2 ENTRADA | nivel=%s | valor=%s | payout=%.4f | origem=%s | ativo=%s",
                      nivel, valor_brl, payout, origem, ativo)
-            ok, identificador = executar_ordem("GALE", ativo, valor, direcao, 1)
+            ok, identificador = executar_ordem("GALE", ativo, valor, direcao, 1, referencia_gale=reentrada is not None)
             if ok is None:
                 log.error("GALE PARADO | envio_indeterminado | conciliacao_manual=true")
                 return
@@ -3564,9 +3581,12 @@ def worker_gale_practice():
             if resultado == "loss":
                 nivel += 1
                 aposta *= 2
-            elif resultado == "win":
-                nivel = max(0, nivel - 1)
-                aposta = max(BASE, (aposta / 2).quantize(Decimal("0.01")))
+                reentrada = (ativo, direcao, payout, origem)
+            else:
+                reentrada = None
+                if resultado == "win":
+                    nivel = max(0, nivel - 1)
+                    aposta = max(BASE, (aposta / 2).quantize(Decimal("0.01")))
             log.info("GALE X2 RESULTADO | resultado=%s | lucro=%.2f | proximo_nivel=%s | proxima_entrada=%s",
                      resultado, lucro_brl, nivel, aposta)
             telegram(f"🧪 PRACTICE | {resultado.upper()} | R$ {lucro_brl:.2f} | próximo gale {nivel}")

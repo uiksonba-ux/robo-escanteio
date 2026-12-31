@@ -3484,10 +3484,7 @@ def worker_masaniello_practice():
                 if not sinal or sinal.get("direcao") not in ("call", "put"):
                     continue
                 direcao = sinal["direcao"]
-                payout = obter_payout_digital(ativo, 1, direcao, valor_brl)
-                if payout is None:
-                    continue
-                escolhido = (ativo, direcao, payout)
+                escolhido = (ativo, direcao)
                 indice = (indice + deslocamento + 1) % len(ativos)
                 break
             if escolhido is None:
@@ -3495,7 +3492,8 @@ def worker_masaniello_practice():
                 continue
 
             # Reconfirma saldo e minuto após a leitura dos ativos.
-            if int(time.time()) // 60 != minuto:
+            minuto = int(time.time()) // 60
+            if minuto == ultimo_minuto:
                 continue
             estado, bruto = chamada_api_limitada(
                 "masaniello_saldo_pre", lambda: _saldo_practice_sincrono(cliente),
@@ -3519,10 +3517,10 @@ def worker_masaniello_practice():
                 return
             if converter_conta_para_brl(valor, cliente) > disponivel:
                 return
-            ativo, direcao, payout = escolhido
+            ativo, direcao = escolhido
             ultimo_minuto = minuto
-            log.info("MASANIELLO ENTRADA | ciclo=%s/%s | wins=%s/%s | ativo=%s | valor_brl=%.2f | payout=%.4f | saldo=%.2f",
-                     operacoes, LIMITE, wins, ALVO, ativo, converter_conta_para_brl(valor, cliente), payout, saldo)
+            log.info("MASANIELLO ENTRADA | ciclo=%s/%s | wins=%s/%s | ativo=%s | valor_brl=%.2f | payout_modelo=0.83 | saldo=%.2f",
+                     operacoes, LIMITE, wins, ALVO, ativo, converter_conta_para_brl(valor, cliente), saldo)
             ok, identificador = executar_ordem("MASANIELLO", ativo, valor, direcao, 1)
             if ok is None:
                 log.error("MASANIELLO PARADO | envio_indeterminado | conciliacao_manual=true")

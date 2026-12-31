@@ -3394,6 +3394,43 @@ def agregar_candles_30s(candles_5s):
     return resultado
 
 
+def confirmar_indicadores_m1(direcao, candles_m1, inicio_terceira):
+    """Confirma com indicadores calculados somente em velas M1 já fechadas."""
+    if direcao not in ("call", "put"):
+        return ()
+    fechados = {}
+    for candle in candles_m1 or ():
+        try:
+            inicio = int(candle["from"])
+            fechamento = float(candle["close"])
+            if inicio % 60 or inicio + 60 > inicio_terceira or not math.isfinite(fechamento):
+                continue
+            fechados[inicio] = fechamento
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    if len(fechados) < 60:
+        return ()
+    horarios = sorted(fechados)[-60:]
+    if any(b - a != 60 for a, b in zip(horarios, horarios[1:])):
+        return ()
+    closes = [fechados[t] for t in horarios]
+    ema20, ema50 = ema(closes, 20), ema(closes, 50)
+    valor_rsi, valor_macd = rsi(closes), macd(closes)
+    confirmacoes = []
+    if ema20 is not None and ema50 is not None:
+        if (direcao == "call" and ema20 > ema50 and closes[-1] > ema20 or
+                direcao == "put" and ema20 < ema50 and closes[-1] < ema20):
+            confirmacoes.append("TENDENCIA_EMA")
+    if valor_rsi is not None:
+        if (direcao == "call" and 50 < valor_rsi <= 65 or
+                direcao == "put" and 35 <= valor_rsi < 50):
+            confirmacoes.append("MOMENTUM_RSI")
+    if valor_macd is not None and (
+            direcao == "call" and valor_macd > 0 or direcao == "put" and valor_macd < 0):
+        confirmacoes.append("MACD_MOMENTO")
+    return tuple(confirmacoes)
+
+
 def registrar_sinal_digital(ativo, direcao, candle_inicio):
     """Encaminha apenas sinais dos ativos no ranking Digital M1 atual."""
     if ativo not in {simbolo for simbolo, _ in obter_top_payouts_digitais()}:
@@ -3468,6 +3505,19 @@ def scanner_timeframe(timeframe):
                 processados.add(chave)
                 if len(processados) > 5000:
                     processados = set(sorted(processados, key=lambda item: item[1])[-2500:])
+                # Os indicadores usam apenas M1 fechado antes da terceira vela.
+                confirmacoes = confirmar_indicadores_m1(
+                    direcao_1, obter_candles(ativo, 60, 100), terceira_inicio
+                )
+                if not confirmacoes:
+                    log.info("SINAL 30S SEM CONFIRMACAO M1 | ativo=%s | direcao=%s",
+                             ativo, direcao_1)
+                    continue
+                if int(time.time()) >= terceira_inicio + 30:
+                    log.info("SINAL 30S EXPIRADO | ativo=%s", ativo)
+                    continue
+                log.info("SINAL 30S COM CONFIRMACAO M1 | ativo=%s | direcao=%s | filtros=%s",
+                         ativo, direcao_1, confirmacoes)
                 registrar_sinal_digital(ativo, direcao_1, terceira_inicio)
                 time.sleep(0.05)
             time.sleep(0.15)

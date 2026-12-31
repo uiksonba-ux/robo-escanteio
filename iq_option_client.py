@@ -405,14 +405,6 @@ class IQOptionClient:
                     if active_id <= 0:
                         continue
                     symbols[symbol] = {"market": "digital", "candidate": True}
-        # São candidatos locais. A disponibilidade Digital M1 é confirmada
-        # separadamente pela resposta de strikes antes de qualquer ordem.
-        prioritarios = ("EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "NZDUSD",
-                        "USDCAD", "EURGBP", "EURJPY", "GBPJPY", "AUDCAD",
-                        "EURUSD-OTC", "GBPUSD-OTC", "USDJPY-OTC", "EURGBP-OTC")
-        for symbol in prioritarios:
-            if symbol in OP_code.ACTIVES:
-                symbols.setdefault(symbol, {"market": "digital", "candidate": True})
         if not symbols:
             raise IQOptionError("DigitalCatalogUnavailable")
         self._symbols_cache = symbols
@@ -500,6 +492,9 @@ class IQOptionClient:
                     api.strike_list = None
                     canal = api.get_strike_list
                     expiracao = int(canal.get_digital_expiration_time(1)) * 1000
+                    if symbol in ("EURUSD", "USDHKD-OTC"):
+                        log.info("DIGITAL M1 EXPIRACAO | ativo=%s | segundos_ate_expiracao=%.1f",
+                                 symbol, expiracao / 1000 - time.time())
                     api.send_websocket_request("sendMessage", {
                         "name": "get-strike-list",
                         "body": {"type": "digital-option", "underlying": symbol,
@@ -540,41 +535,11 @@ class IQOptionClient:
                     log.warning("DIGITAL M1 SEM STRIKE CONFIRMADO | ativo=%s | resposta=%s | campos=%s",
                                 symbol, type(resposta).__name__,
                                 ",".join(sorted(msg)) if isinstance(msg, dict) else "-")
-                self._digital_m1_cache[symbol] = (time.monotonic() + (20 if confirmado else 5), confirmado)
+                self._digital_m1_cache[symbol] = (time.monotonic() + (20 if confirmado else 60), confirmado)
                 return confirmado
             except Exception as exc:
                 log.warning("DIGITAL M1 CONSULTA FALHOU | ativo=%s | tipo=%s", symbol, type(exc).__name__)
                 return False
-
-    def consultar_payout_spot(self, symbol):
-        """Consulta indicativa Digital Spot. Não confirma a duração M1."""
-        symbol = str(symbol or "").strip().upper()
-        ativo_id = OP_code.ACTIVES.get(symbol)
-        if ativo_id is None:
-            return None
-        with self._lock:
-            if not self.check_connect():
-                return None
-            api = self.api.api
-            try:
-                api.digital_payout = None
-                api.subscribe_digital_price_splitter(ativo_id)
-                limite = time.monotonic() + 5.0
-                while time.monotonic() < limite:
-                    valor = api.digital_payout
-                    if isinstance(valor, (int, float)) and not isinstance(valor, bool):
-                        if math.isfinite(valor) and 0 < valor <= 100:
-                            return float(valor) / 100.0
-                    time.sleep(0.1)
-                return None
-            except Exception as exc:
-                log.warning("DIGITAL SPOT CONSULTA FALHOU | ativo=%s | tipo=%s", symbol, type(exc).__name__)
-                return None
-            finally:
-                try:
-                    api.unsubscribe_digital_price_splitter(ativo_id)
-                except Exception:
-                    pass
 
     def get_digital_payout(self, symbol, duration, direction=None, amount=None):
         # Mantém compatibilidade com a interface do motor herdado; o payout

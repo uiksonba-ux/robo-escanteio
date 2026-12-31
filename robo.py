@@ -759,26 +759,13 @@ def listar_ativos_otc():
 
 
 def ativo_digital_disponivel(ativo):
-    """Confirma catálogo aberto para Options; contratos são revalidados antes da compra."""
+    """Confirma strikes disponíveis para o contrato Digital M1."""
     cliente = api
     if cliente is None or not isinstance(ativo, str):
         return None
-    try:
-        return bool(cliente.is_symbol_tradeable(ativo))
-    except Exception:
-        return None
-
-
-_payout_cache = {}
-
-
-_envios_digitais = {}
-
-
-_clientes_por_ordem = {}
-
-
-_envios_digitais_lock = threading.Lock()
+    estado, resposta = chamada_api_limitada(
+        "digital_m1:" + ativo, lambda: cliente.confirmar_digital_m1(ativo), 9.0, cliente)
+    return resposta if estado == "ok" and isinstance(resposta, bool) else None
 
 
 def obter_payout_digital(ativo, expiracao, direcao=None, valor=None):
@@ -1473,9 +1460,8 @@ def worker():
     while True:
         confirmado = False
         for ativo in listar_ativos_otc():
-            payout = obter_payout_digital(ativo, 1)
-            if payout is not None and math.isfinite(float(payout)) and 0 < float(payout) <= 1:
-                log.info("DIGITAL M1 CONFIRMADO | ativo=%s | payout=%.2f | somente_consulta=true", ativo, payout)
+            if ativo_digital_disponivel(ativo) is True:
+                log.info("DIGITAL M1 CONFIRMADO | ativo=%s | fonte=strike_list | somente_consulta=true", ativo)
                 confirmado = True
                 break
         if confirmado:

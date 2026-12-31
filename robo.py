@@ -3438,6 +3438,9 @@ def aguardar_portfolio_demo_sem_posicoes():
 
 
 
+PAYOUT_MINIMO_MASANIELLO = 0.80
+
+
 def worker_masaniello_practice():
     from masaniello_v2 import ALVO, LIMITE, MAX_GALE, entrada, parar, prob, proximo_gale
     from decimal import Decimal, ROUND_DOWN
@@ -3511,13 +3514,14 @@ def worker_masaniello_practice():
                 direcao = sinal["direcao"]
                 payout = obter_payout_digital(ativo, 1, direcao)
                 cotacoes += 1
-                if payout is not None and 0 < payout <= 1:
+                if payout is not None and PAYOUT_MINIMO_MASANIELLO <= payout <= 1:
                     escolhido = (ativo, direcao, round(payout, 4))
                     break
                 if cotacoes >= 3:
                     break
             if escolhido is None:
-                log.info("MASANIELLO AGUARDANDO COTACAO OU SINAL | ordens=false")
+                log.info("MASANIELLO AGUARDANDO COTACAO OU SINAL | payout_minimo=%.0f%% | ordens=false",
+                         PAYOUT_MINIMO_MASANIELLO * 100)
                 time.sleep(15)
                 continue
             ativo, direcao, payout = escolhido

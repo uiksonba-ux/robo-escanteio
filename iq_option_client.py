@@ -546,6 +546,36 @@ class IQOptionClient:
                 log.warning("DIGITAL M1 CONSULTA FALHOU | ativo=%s | tipo=%s", symbol, type(exc).__name__)
                 return False
 
+    def consultar_payout_spot(self, symbol):
+        """Consulta indicativa Digital Spot. Não confirma a duração M1."""
+        symbol = str(symbol or "").strip().upper()
+        ativo_id = OP_code.ACTIVES.get(symbol)
+        if ativo_id is None:
+            return None
+        with self._lock:
+            if not self.check_connect():
+                return None
+            api = self.api.api
+            try:
+                api.digital_payout = None
+                api.subscribe_digital_price_splitter(ativo_id)
+                limite = time.monotonic() + 5.0
+                while time.monotonic() < limite:
+                    valor = api.digital_payout
+                    if isinstance(valor, (int, float)) and not isinstance(valor, bool):
+                        if math.isfinite(valor) and 0 < valor <= 100:
+                            return float(valor) / 100.0
+                    time.sleep(0.1)
+                return None
+            except Exception as exc:
+                log.warning("DIGITAL SPOT CONSULTA FALHOU | ativo=%s | tipo=%s", symbol, type(exc).__name__)
+                return None
+            finally:
+                try:
+                    api.unsubscribe_digital_price_splitter(ativo_id)
+                except Exception:
+                    pass
+
     def get_digital_payout(self, symbol, duration, direction=None, amount=None):
         # Mantém compatibilidade com a interface do motor herdado; o payout
         # digital da IQ Option é independente de direção e valor da entrada.

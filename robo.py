@@ -3448,8 +3448,10 @@ def worker_gale_practice():
 
     try:
         partida = float(os.environ["GALE_SALDO_PARTIDA"])
-        if not math.isfinite(partida) or partida <= 0:
+        stop_loss = Decimal("400.00")
+        if not math.isfinite(partida) or Decimal(str(partida)) <= stop_loss:
             raise ValueError("partida_invalida")
+        piso = Decimal(str(partida)) - stop_loss
     except (KeyError, TypeError, ValueError):
         log.error("GALE PARADO | referencia_invalida")
         return
@@ -3480,11 +3482,14 @@ def worker_gale_practice():
                     log.error("GALE PARADO | reconciliacao_necessaria | saldo=%.2f | partida=%.2f", saldo, partida)
                     return
                 conferir_partida = False
-                log.info("GALE PARTIDA | saldo=%.2f | nivel=2 | base=2 | conta=PRACTICE", saldo)
+                log.info("GALE PARTIDA | saldo=%.2f | nivel=2 | base=2 | stop_loss=%s | piso=%s | conta=PRACTICE", saldo, stop_loss, piso)
             if not EXECUTAR_ORDENS:
                 log.info("GALE PAUSADO | saldo=%.2f", saldo)
                 time.sleep(60)
                 continue
+            if Decimal(str(saldo)) <= piso:
+                log.info("GALE STOP LOSS | saldo=%.2f | piso=%s | limite=%s", saldo, piso, stop_loss)
+                return
             minuto = int(time.time()) // 60
             if minuto == ultimo_minuto:
                 time.sleep(2)
@@ -3526,13 +3531,17 @@ def worker_gale_practice():
                 time.sleep(5)
                 continue
             saldo = converter_conta_para_brl(float(bruto), cliente)
-            if not math.isfinite(saldo) or valor_brl > Decimal(str(saldo)):
-                log.warning("GALE PARADO | saldo_insuficiente | entrada=%s | saldo=%.2f | pendente=%s",
-                            valor_brl, saldo, pendente)
+            if not math.isfinite(saldo):
+                time.sleep(5)
+                continue
+            disponivel = min(Decimal(str(saldo)), Decimal(str(saldo)) - piso)
+            if valor_brl > disponivel:
+                log.info("GALE STOP LOSS | entrada=%s | disponivel_ate_stop=%s | saldo=%.2f | limite=%s",
+                         valor_brl, disponivel, saldo, stop_loss)
                 return
             valor = converter_brl_para_conta(float(valor_brl), cliente)
-            if converter_conta_para_brl(valor, cliente) > saldo:
-                log.warning("GALE PARADO | saldo_insuficiente")
+            if Decimal(str(converter_conta_para_brl(valor, cliente))) > disponivel:
+                log.info("GALE STOP LOSS | entrada_convertida_acima_do_limite=true")
                 return
             ultimo_minuto = minuto
             log.info("GALE ENTRADA | nivel=%s | valor=%s | pendente=%s | payout=%.4f | origem=%s | ativo=%s",
